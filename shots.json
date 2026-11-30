@@ -1,8 +1,26 @@
 {
+  "seed": 7,
+  "viewports": { "width": 1280, "height": 800 },
   "shots": [
-    { "file": "screenshots/1-start.png", "scene": "start", "seed": 7, "note": "title screen over the dusk island" },
-    { "file": "screenshots/2-island.png", "scene": "play", "seed": 7, "note": "first-person garden of spires at every stage" },
-    { "file": "screenshots/3-build.png", "scene": "build", "seed": 7, "note": "a stone plaza and arch built on the island, blooms on top" },
-    { "file": "screenshots/4-dusk.png", "scene": "end", "seed": 7, "note": "dusk fell: the end screen over the darkened island edge" }
+    {
+      "file": "screenshots/1-start.png",
+      "scene": "start",
+      "note": "the title screen above the dusk isle, blooms already rising"
+    },
+    {
+      "file": "screenshots/2-island.png",
+      "scene": "play",
+      "note": "first-person gardening: seed, stem, tall stem and bloom spires under the HUD"
+    },
+    {
+      "file": "screenshots/3-build.png",
+      "scene": "build",
+      "note": "a hearthstone plaza and arch with blooms set into it"
+    },
+    {
+      "file": "screenshots/4-dusk.png",
+      "scene": "end",
+      "note": "the dusk ran out: end screen over the darkened isle"
+    }
   ]
 }

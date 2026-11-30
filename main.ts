@@ -1,41 +1,42 @@
-// Seedspire's hand-in. Copies game/ and screenshots/ into the output directory, then writes
-// dossier.json with the kit's library. Node 22+, standard library only, no build step.
-
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+// Seedspire's hand-in. Copies game/ and screenshots/ to the output directory and writes
+// dossier.json with the kit's own buildDossier. Run it locally with:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const OUTPUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = fileURLToPath(new URL('.', import.meta.url));
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The bounty's caps: a 160 KiB source text, 4 screenshots of at most 256 KiB each,
-// 993 entries and 48 MiB under game/.
-const CAPS = {
-  text_max_bytes: 163_840,
-  screenshots: { max: 4, max_bytes: 262_144 },
+// The sealed gate's own caps. Only text_max_bytes shapes the dossier; the rest refuse what
+// the scorer would refuse anyway (4 screenshots of at most 256 KiB, 993 game entries and 48 MiB).
+const caps: DossierCaps = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
-  game_max_bytes: 48 * 1024 * 1024,
-  game_path_max_bytes: 1_000,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
 };
 
-async function handIn(): Promise<void> {
-  await mkdir(OUTPUT, { recursive: true });
-  for (const dir of ['game', 'screenshots']) {
-    const target = join(OUTPUT, dir);
-    await rm(target, { recursive: true, force: true });
-    await cp(join(ROOT, dir), target, { recursive: true });
-  }
+mkdirSync(outDir, { recursive: true });
+cpSync(join(here, 'game'), join(outDir, 'game'), { recursive: true });
 
-  const dossier = buildDossier(OUTPUT, CAPS);
-  if (dossier.byteLength > 1_500_000) {
-    throw new Error(`dossier.json is ${dossier.byteLength} bytes, over the judge's 1.5 MiB reading cap`);
-  }
-  await writeFile(join(OUTPUT, 'dossier.json'), dossier);
-  console.log(`wrote ${join(OUTPUT, 'dossier.json')} (${dossier.byteLength} bytes)`);
+const shots = join(here, 'screenshots');
+if (!existsSync(shots)) {
+  console.error('main.ts: screenshots/ is missing; the entry needs 3 or 4 renders of the game.');
+  process.exit(1);
 }
+mkdirSync(join(outDir, 'screenshots'), { recursive: true });
+cpSync(shots, join(outDir, 'screenshots'), { recursive: true });
 
-handIn().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+try {
+  writeFileSync(join(outDir, 'dossier.json'), buildDossier(outDir, caps));
+  console.log(`Seedspire handed in at ${outDir}`);
+} catch (err) {
+  if (err instanceof DossierError) {
+    console.error(`main.ts: dossier.json was not written: ${err.message}`);
+    process.exit(1);
+  }
+  throw err;
+}

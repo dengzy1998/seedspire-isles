@@ -1,109 +1,128 @@
-// Seedspire's rules and run: one island, one dusk, 24 sunblooms. This module ties the world,
-// the player, the spires, the HUD and the sound together and decides when a run ends.
+import { BLOCK, BLOCK_INFO, RULES, WORLD } from './config.js';
 
-import { World } from './world.js';
-import { Player, pickVoxel, viewDirection } from './player.js';
-import { Spires } from './seeds.js';
-import { RULES, SEEDSPIRE, BLOCKS, BLOCK_DEFS, PLAYER, ISLAND } from './config.js';
-import { makeRng } from './random.js';
+/** Amanatides-Woo voxel walk: the first non-air cell along a ray and the face it was entered by. */
+export function raycastVoxels(world, origin, dir, maxDistance = RULES.reach) {
+  let x = Math.floor(origin.x);
+  let y = Math.floor(origin.y);
+  let z = Math.floor(origin.z);
+  const stepX = Math.sign(dir.x) || 0;
+  const stepY = Math.sign(dir.y) || 0;
+  const stepZ = Math.sign(dir.z) || 0;
+  const absX = Math.abs(dir.x);
+  const absY = Math.abs(dir.y);
+  const absZ = Math.abs(dir.z);
+  const deltaX = absX > 0 ? 1 / absX : Infinity;
+  const deltaY = absY > 0 ? 1 / absY : Infinity;
+  const deltaZ = absZ > 0 ? 1 / absZ : Infinity;
+  let maxX = absX > 0 ? (stepX > 0 ? (x + 1 - origin.x) / absX : (origin.x - x) / absX) : Infinity;
+  let maxY = absY > 0 ? (stepY > 0 ? (y + 1 - origin.y) / absY : (origin.y - y) / absY) : Infinity;
+  let maxZ = absZ > 0 ? (stepZ > 0 ? (z + 1 - origin.z) / absZ : (origin.z - z) / absZ) : Infinity;
+  let normal = [0, 0, 0];
+  let travelled = 0;
 
+  for (let i = 0; i < 512; i++) {
+    const type = world.get(x, y, z);
+    if (type !== BLOCK.air) {
+      return { x, y, z, type, normal, distance: travelled };
+    }
+    if (maxX <= maxY && maxX <= maxZ) {
+      x += stepX;
+      travelled = maxX;
+      maxX += deltaX;
+      normal = [-stepX, 0, 0];
+    } else if (maxY <= maxZ) {
+      y += stepY;
+      travelled = maxY;
+      maxY += deltaY;
+      normal = [0, -stepY, 0];
+    } else {
+      z += stepZ;
+      travelled = maxZ;
+      maxZ += deltaZ;
+      normal = [0, 0, -stepZ];
+    }
+    if (travelled > maxDistance) return null;
+  }
+  return null;
+}
+
+/** The run: title, play, pause, dusk or fall, restart, and everything the two mouse buttons do. */
 export class Game {
-  constructor({ renderer, hud, audio, seed = 7 }) {
+  constructor({ world, player, garden, renderer, hud, sound }) {
+    this.world = world;
+    this.player = player;
+    this.garden = garden;
     this.renderer = renderer;
     this.hud = hud;
-    this.audio = audio;
-    this.controls = null;
-    this.baseSeed = seed;
-    this.runIndex = 0;
-    this.frames = 0;
-    this.titleAngle = 0.6;
+    this.sound = sound;
+    this.seed = world.seed;
     this.state = 'title';
-    this.endReason = null;
-    this.newRun(seed);
-    this.hud.showTitle(this.seed);
+    this.freeCam = null;
+    this.best = 0;
+    this.resetCounters();
+    this.garden.onGrow = (spire, stage) => this.sound.grow(stage, spire.glisten);
+  }
+
+  resetCounters() {
+    this.score = 0;
+    this.blooms = 0;
+    this.seeds = RULES.startSeeds;
+    this.blocks = RULES.startBlocks;
+    this.timeLeft = RULES.duskSeconds;
+    this.endReason = '';
+    this.lastHit = null;
+  }
+
+  start() {
+    if (this.state === 'over' || this.state === 'title') {
+      if (this.state === 'over') this.rebuildWorld();
+      this.resetCounters();
+      this.freeCam = null;
+      this.state = 'playing';
+      this.player.reset();
+      this.renderer.setDusk(0);
+      this.hud.showGame();
+      this.sound.unlock();
+      this.sound.ambience();
+      this.controls?.lock();
+      this.hud.refresh(this);
+      this.hud.toast('The first seed is yours', 'good');
+    }
+  }
+
+  rebuildWorld() {
+    this.world.generate();
+    this.garden.clear();
+    this.player.reset();
+    this.rebuildMesh();
+  }
+
+  rebuildMesh() {
+    const built = this.mesher.build();
+    this.renderer.setWorld(built.geometry, built.bloomSpots);
+  }
+
+  setMesher(mesher) {
+    this.mesher = mesher;
+    this.rebuildMesh();
   }
 
   attachControls(controls) {
     this.controls = controls;
   }
 
-  newRun(seed) {
-    this.seed = seed | 0;
-    this.rng = makeRng((this.seed ^ 0x51ed270b) >>> 0);
-    this.world = new World(this.seed);
-    this.player = new Player(this.world);
-    this.spires = new Spires(this.world, () => this.rng.next());
-    this.renderer.setWorld(this.world);
-    this.renderer.setDusk(0);
-    this.renderer.setTarget(null);
-    this.score = 0;
-    this.blooms = 0;
-    this.seeds = RULES.startSeeds;
-    this.blocks = RULES.startBlocks;
-    this.timeLeft = RULES.duration;
-    this.mode = 'plant';
-    this.target = null;
-    this.lastTickSecond = Math.ceil(this.timeLeft);
-    this.state = 'title';
-    this.endReason = null;
-    this.frameTitleCamera();
-  }
-
-  /** Start a run from the title screen. Called by the play button or Enter. */
-  start() {
-    this.audio.unlock();
-    this.audio.startAmbient();
-    this.hud.clearToasts();
-    this.hud.beginPlay();
-    this.hud.hidePause();
-    this.hud.hideEnd();
-    this.player.reset(this.world);
-    this.timeLeft = RULES.duration;
-    this.lastTickSecond = Math.ceil(this.timeLeft);
-    this.score = 0;
-    this.blooms = 0;
-    this.seeds = RULES.startSeeds;
-    this.blocks = RULES.startBlocks;
-    this.mode = 'plant';
-    this.target = null;
-    this.state = 'playing';
-    if (this.controls) this.controls.lock();
-    this.updateHud();
-  }
-
-  /** Start playing with no pointer lock and no sound, for the screenshot scenes. */
-  beginSilent() {
-    this.hud.clearToasts();
-    this.hud.beginPlay();
-    this.hud.hidePause();
-    this.hud.hideEnd();
-    this.state = 'playing';
-    this.updateHud();
-  }
-
-  restart() {
-    this.runIndex += 1;
-    const seed = (this.baseSeed + this.runIndex * 7919) | 0;
-    this.newRun(seed);
-    this.start();
-  }
-
   pause() {
     if (this.state !== 'playing') return;
     this.state = 'paused';
-    this.audio.stopAmbient();
-    this.renderer.setTarget(null);
-    if (this.controls) this.controls.unlock();
     this.hud.showPause();
+    this.controls?.unlock();
   }
 
   resume() {
     if (this.state !== 'paused') return;
     this.state = 'playing';
     this.hud.hidePause();
-    this.audio.unlock();
-    this.audio.startAmbient();
-    if (this.controls) this.controls.lock();
+    this.controls?.lock();
   }
 
   togglePause() {
@@ -111,274 +130,171 @@ export class Game {
     else if (this.state === 'paused') this.resume();
   }
 
-  end(won, reason) {
-    if (this.state !== 'playing') return;
-    this.state = won ? 'won' : 'lost';
+  end(win, reason) {
+    if (this.state === 'over') return;
+    this.state = 'over';
     this.endReason = reason;
-    this.renderer.setTarget(null);
-    this.renderer.setDusk(won ? 0.4 : 1);
-    this.audio.stopAmbient();
-    if (won) this.audio.win();
-    else this.audio.lose();
-    if (this.controls) this.controls.unlock();
-    const stats = `${this.blooms} / ${RULES.bloomGoal} sunblooms · score ${this.score} · ${
-      won ? 'before dusk' : this.timeLeft <= 0 ? 'dusk fell' : 'the island edge'
-    }`;
-    this.hud.showEnd({ won, reason, stats });
+    this.renderer.setSelection(null);
+    this.best = Math.max(this.best, this.score);
+    this.controls?.unlock();
+    this.sound.finish(win);
+    this.hud.showEnd(this, win);
   }
 
-  update(dt) {
-    this.frames += 1;
-    const step = Math.min(dt, 0.05);
-    if (this.state === 'playing') this.updatePlaying(step);
-    else if (this.state === 'title') this.updateTitle(step);
-    this.renderer.updateParticles(step);
-    this.renderer.refreshWorld();
-    this.renderer.render();
-  }
+  update(dt, input) {
+    this.sound.update(dt);
+    this.updateCamera();
 
-  updateTitle(dt) {
-    this.titleAngle += dt * 0.05;
-    this.frameTitleCamera();
-  }
-
-  frameTitleCamera() {
-    const radius = 25;
-    const x = ISLAND.centerX + Math.cos(this.titleAngle) * radius;
-    const z = ISLAND.centerZ + Math.sin(this.titleAngle) * radius;
-    const y = this.world.groundY + 12;
-    this.renderer.lookFrom(
-      { x, y, z },
-      { x: ISLAND.centerX, y: this.world.groundY + 1.5, z: ISLAND.centerZ },
-    );
-  }
-
-  updatePlaying(dt) {
-    this.timeLeft = Math.max(0, this.timeLeft - dt);
-    this.player.update(dt, this.controls ? this.controls.wish() : { forward: 0, strafe: 0, jump: false, sprint: false }, this.world);
-
-    const grown = this.spires.update(dt);
-    if (grown.length > 0 && this.audio.ready()) this.audio.grow(grown[grown.length - 1].stage);
-
-    const eye = this.player.eye;
-    const dir = viewDirection(this.player.yaw, this.player.pitch);
-    this.target = pickVoxel(this.world, eye, dir);
-    this.renderer.setTarget(this.target, this.targetColour());
-    this.renderer.setCamera(eye, this.player.yaw, this.player.pitch);
-
-    if (this.player.y < RULES.fallY) return this.end(false, 'fall');
-    if (this.blooms >= RULES.bloomGoal) return this.end(true, 'bloom');
-    if (this.timeLeft <= 0) return this.end(false, 'dusk');
-
-    const second = Math.ceil(this.timeLeft);
-    if (second !== this.lastTickSecond) {
-      this.lastTickSecond = second;
-      if (second <= 10 && second > 0 && this.audio.ready()) this.audio.tick();
+    if (this.state === 'playing') {
+      this.timeLeft -= dt;
+      this.renderer.setDusk(1 - Math.max(0, this.timeLeft) / RULES.duskSeconds);
+      this.garden.update(dt);
+      this.player.update(dt, input);
+      this.updateCamera();
+      this.updateTarget();
+      if (this.player.fellOff()) {
+        this.sound.fall();
+        this.end(false, 'fall');
+      } else if (this.timeLeft <= 0) {
+        this.end(false, 'dusk');
+      }
+      this.hud.refresh(this);
+    } else if (this.state === 'over') {
+      this.renderer.update(dt);
+    } else {
+      this.renderer.update(dt);
     }
-    this.updateHud();
   }
 
-  targetColour() {
-    if (!this.target) return 0xffe6a8;
-    const id = this.world.get(this.target.x, this.target.y, this.target.z);
-    if (id === BLOCKS.BLOOM) return 0xffd75e;
-    if (id === BLOCKS.GLISTEN) return 0x9af2ff;
-    return this.mode === 'plant' ? 0xb8e07a : 0x9fd0ff;
+  updateCamera() {
+    if (this.freeCam) {
+      this.renderer.setCameraPose(this.freeCam.pos, this.freeCam.yaw, this.freeCam.pitch);
+      return;
+    }
+    const eye = this.player.eyePosition();
+    this.renderer.setCameraPose(eye, this.player.yaw, this.player.pitch);
   }
 
-  updateHud() {
-    this.hud.update({
-      blooms: this.blooms,
-      goal: RULES.bloomGoal,
+  setFreeCam(pos, yaw, pitch) {
+    this.freeCam = { pos, yaw, pitch };
+  }
+
+  updateTarget() {
+    const origin = this.renderer.camera.position.clone();
+    const dir = new THREE.Vector3();
+    this.renderer.camera.getWorldDirection(dir);
+    const hit = raycastVoxels(this.world, origin, dir);
+    this.lastHit = hit;
+    this.renderer.setSelection(hit ? { x: hit.x, y: hit.y, z: hit.z } : null);
+  }
+
+  canPlantAt(cell) {
+    if (this.world.get(cell.x, cell.y, cell.z) !== BLOCK.air) return false;
+    if (!this.world.inBounds(cell.x, cell.y, cell.z)) return false;
+    return this.world.get(cell.x, cell.y - 1, cell.z) === BLOCK.mossbed;
+  }
+
+  occupiesPlayer(cell) {
+    const p = this.player.pos;
+    const insideX = p.x + 0.32 > cell.x && p.x - 0.32 < cell.x + 1;
+    const insideZ = p.z + 0.32 > cell.z && p.z - 0.32 < cell.z + 1;
+    const insideY = p.y + 1.8 > cell.y && p.y < cell.y + 1;
+    return insideX && insideY && insideZ;
+  }
+
+  interact(button) {
+    if (this.state !== 'playing' || !this.lastHit) return;
+    const hit = this.lastHit;
+    if (button === 'left') this.mine(hit);
+    else this.use(hit);
+  }
+
+  mine(hit) {
+    if (hit.type === BLOCK.sunbloom || hit.type === BLOCK.glisten) {
+      const spire = this.garden.spireAtBloom(hit.x, hit.y, hit.z);
+      if (!spire) return;
+      const reward = this.garden.harvest(spire);
+      if (!reward) return;
+      this.score += reward.score;
+      this.seeds += reward.seeds;
+      this.blooms += 1;
+      this.rebuildMesh();
+      this.sound.harvest(reward.glisten);
+      this.hud.toast(`${reward.glisten ? 'Glisten' : 'Sun'}bloom +${reward.score}  ·  +${reward.seeds} seed${reward.seeds > 1 ? 's' : ''}`, 'good');
+      if (this.blooms >= RULES.bloomGoal || this.score >= RULES.scoreGoal) this.end(true, 'goal');
+      return;
+    }
+
+    if (hit.type === BLOCK.seed) {
+      const spire = this.garden.spires.find((s) => s.stage === 0 && s.x === hit.x && s.y === hit.y && s.z === hit.z);
+      if (spire) {
+        this.garden.removeSpire(spire);
+        this.seeds += 1;
+        this.blocks += 1;
+        this.rebuildMesh();
+        this.sound.place();
+        this.hud.toast('Seed lifted back', 'good');
+      }
+      return;
+    }
+
+    if (hit.type === BLOCK.stem) {
+      const spire = this.garden.spires.find((s) => s.x === hit.x && s.z === hit.z && hit.y >= s.y && hit.y <= s.y + 2);
+      if (spire) this.garden.removeSpire(spire);
+      this.world.remove(hit.x, hit.y, hit.z);
+      this.rebuildMesh();
+      this.sound.mine();
+      return;
+    }
+
+    const info = BLOCK_INFO[hit.type];
+    this.world.remove(hit.x, hit.y, hit.z);
+    if (info?.yields) this.blocks += 1;
+    this.rebuildMesh();
+    this.sound.mine();
+  }
+
+  use(hit) {
+    const target = { x: hit.x + hit.normal[0], y: hit.y + hit.normal[1], z: hit.z + hit.normal[2] };
+    if (!this.world.inBounds(target.x, target.y, target.z)) {
+      this.hud.toast('Beyond the isle edge', 'bad');
+      return;
+    }
+    if (this.world.get(target.x, target.y, target.z) !== BLOCK.air) return;
+
+    if (this.seeds > 0 && this.canPlantAt(target)) {
+      if (!this.garden.plant(target.x, target.y, target.z)) return;
+      this.seeds -= 1;
+      this.rebuildMesh();
+      this.sound.plant();
+      this.hud.toast('Seed planted', 'good');
+      return;
+    }
+
+    if (this.blocks <= 0) {
+      this.hud.toast('No blocks left to place', 'bad');
+      return;
+    }
+    if (this.occupiesPlayer(target)) {
+      this.hud.toast('Too close to stand', 'bad');
+      return;
+    }
+    this.blocks -= 1;
+    this.world.set(target.x, target.y, target.z, BLOCK.hearthstone);
+    this.rebuildMesh();
+    this.sound.place();
+  }
+
+  hudState() {
+    return {
       score: this.score,
-      timeLeft: this.timeLeft,
+      blooms: this.blooms,
       seeds: this.seeds,
       blocks: this.blocks,
-      mode: this.mode,
-      hint: this.hintText(),
-      urgent: this.timeLeft <= 30,
-      ready: this.spires.readyCount(),
-    });
-  }
-
-  hintText() {
-    if (!this.target) return '';
-    const { x, y, z } = this.target;
-    const id = this.world.get(x, y, z);
-    if (id === BLOCKS.BLOOM) return 'Left-click to harvest the sunbloom';
-    if (id === BLOCKS.GLISTEN) return 'Left-click to harvest the glistenbloom';
-    if (id === BLOCKS.SEED || id === BLOCKS.STEM || id === BLOCKS.TALL) return 'Left-click to uproot this spire';
-    if (this.mode === 'plant' && this.target.ny === 1) {
-      return this.seeds > 0 ? 'Right-click to plant a seed here' : 'No seeds left — harvest a bloom to win one back';
-    }
-    if (this.mode === 'build') {
-      return this.blocks > 0 ? 'Right-click to place a block on this face' : 'No blocks left — mine rock or loam';
-    }
-    return 'Left-click to mine · 1 / 2 to switch mode';
-  }
-
-  setMode(mode) {
-    if (this.state !== 'playing' || mode === this.mode) return;
-    this.mode = mode;
-    this.audio.click();
-    this.updateHud();
-  }
-
-  toggleMode() {
-    this.setMode(this.mode === 'plant' ? 'build' : 'plant');
-  }
-
-  /** Is the player's body in the way of filling this voxel? */
-  cellHitsPlayer(x, y, z) {
-    const hw = PLAYER.width / 2;
-    const p = this.player;
-    return (
-      p.x + hw > x && p.x - hw < x + 1 &&
-      p.y + PLAYER.height > y && p.y < y + 1 &&
-      p.z + hw > z && p.z - hw < z + 1
-    );
-  }
-
-  mine() {
-    if (this.state !== 'playing' || !this.target) return;
-    const { x, y, z } = this.target;
-    const id = this.world.get(x, y, z);
-    if (id === BLOCKS.AIR) return;
-
-    if (id === BLOCKS.BLOOM || id === BLOCKS.GLISTEN) {
-      const harvest = this.spires.harvestAt(x, y, z);
-      if (!harvest) return;
-      this.score += harvest.score;
-      this.seeds += harvest.seeds;
-      this.blooms += 1;
-      this.audio.harvest(harvest.glisten);
-      this.renderer.burst(x + 0.5, y + 0.5, z + 0.5, harvest.glisten ? 0x9af2ff : 0xffcf66, 18, 3.2);
-      this.hud.toast(
-        harvest.glisten
-          ? `Glistenbloom +${harvest.score} · +${harvest.seeds} seeds`
-          : `Sunbloom +${harvest.score} · +${harvest.seeds} seed`,
-        harvest.glisten ? 'glisten' : 'good',
-      );
-      this.updateHud();
-      if (this.blooms >= RULES.bloomGoal) this.end(true, 'bloom');
-      return;
-    }
-
-    if (id === BLOCKS.SEED || id === BLOCKS.STEM || id === BLOCKS.TALL) {
-      const def = BLOCK_DEFS[id];
-      this.spires.handleMined(x, y, z);
-      this.audio.breakBlock();
-      this.renderer.burst(x + 0.5, y + 0.5, z + 0.5, def ? def.side : 0x86b05a, 9, 2);
-      this.hud.toast('Spire uprooted — seeds are safe, blooms are not', 'warn');
-      this.updateHud();
-      return;
-    }
-
-    const def = BLOCK_DEFS[id];
-    this.world.set(x, y, z, BLOCKS.AIR);
-    this.blocks += id === BLOCKS.EMBER ? 2 : 1;
-    this.audio.breakBlock();
-    this.renderer.burst(x + 0.5, y + 0.5, z + 0.5, def ? def.side : 0x9a9382, 9, 2);
-    this.updateHud();
-  }
-
-  use() {
-    if (this.state !== 'playing' || !this.target) return;
-    if (this.mode === 'plant') this.plantSeed();
-    else this.placeBlock();
-  }
-
-  plantSeed() {
-    const hit = this.target;
-    if (!hit) return;
-    if (hit.ny !== 1) {
-      this.hud.toast('Seeds need open ground: aim at the top of a block', 'warn');
-      this.audio.deny();
-      return;
-    }
-    const x = hit.x;
-    const y = hit.y + 1;
-    const z = hit.z;
-
-    // Bounds and room are checked before a seed is spent.
-    if (!this.world.canBuildAt(x, y, z)) {
-      this.hud.toast('Outside the island airspace — no seed spent', 'warn');
-      this.audio.deny();
-      return;
-    }
-    if (this.world.isSolid(x, y, z) || !this.world.isSolid(x, y - 1, z)) return;
-    if (this.cellHitsPlayer(x, y, z)) {
-      this.hud.toast('Step back: you are standing there', 'warn');
-      this.audio.deny();
-      return;
-    }
-    if (this.seeds <= 0) {
-      this.hud.toast('No seeds left — harvest a bloom to win one back', 'warn');
-      this.audio.deny();
-      return;
-    }
-
-    this.seeds -= 1;
-    this.spires.plant(x, y, z);
-    this.audio.plant();
-    this.renderer.burst(x + 0.5, y + 0.25, z + 0.5, 0xb5d06a, 8, 1.6);
-    this.updateHud();
-  }
-
-  placeBlock() {
-    const hit = this.target;
-    if (!hit) return;
-    const x = hit.x + hit.nx;
-    const y = hit.y + hit.ny;
-    const z = hit.z + hit.nz;
-
-    // Bounds first: placing outside the island costs nothing.
-    if (!this.world.canBuildAt(x, y, z)) {
-      this.hud.toast('Outside the island bounds — no block spent', 'warn');
-      this.audio.deny();
-      return;
-    }
-    if (this.world.isSolid(x, y, z)) return;
-    if (this.cellHitsPlayer(x, y, z)) {
-      this.hud.toast('No room to build there', 'warn');
-      this.audio.deny();
-      return;
-    }
-    if (this.blocks <= 0) {
-      this.hud.toast('No blocks left — mine rock or loam', 'warn');
-      this.audio.deny();
-      return;
-    }
-
-    this.blocks -= 1;
-    this.world.set(x, y, z, BLOCKS.STONE);
-    this.audio.place();
-    this.renderer.burst(x + 0.5, y + 0.5, z + 0.5, 0x9a9382, 6, 1.6);
-    this.updateHud();
-  }
-
-  /** Stage a spire at a chosen age, for the screenshot scenes only. */
-  debugPlant(x, y, z, age = 0, glisten) {
-    const spire = this.spires.plant(x, y, z);
-    if (!spire) return null;
-    if (glisten !== undefined) spire.glisten = glisten;
-    spire.age = age;
-    this.spires.update(0);
-    return spire;
-  }
-
-  /** Point the player at a spot and let the next update frame rebuild the camera. */
-  placePlayerAt(x, y, z, yaw, pitch = -0.05) {
-    this.player.x = x;
-    this.player.y = y;
-    this.player.z = z;
-    this.player.vx = 0;
-    this.player.vz = 0;
-    this.player.vy = 0;
-    this.player.yaw = yaw;
-    this.player.pitch = pitch;
-    this.player.onGround = true;
+      timeLeft: this.timeLeft,
+      state: this.state,
+    };
   }
 }
 
-export { formatClock } from './hud.js';
+export { WORLD };

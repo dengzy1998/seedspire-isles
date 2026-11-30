@@ -1,58 +1,81 @@
-// Boot Seedspire: build the renderer, HUD, audio, game and controls, wire the title and end
-// buttons, then run one requestAnimationFrame loop. Also stages ?shot= scenes for screenshots.
-
 import { Renderer } from './renderer.js';
+import { World } from './world.js';
+import { Mesher } from './mesher.js';
+import { Player } from './player.js';
+import { SpireGarden } from './seeds.js';
+import { Sound } from './audio.js';
 import { Hud } from './hud.js';
-import { Audio } from './audio.js';
-import { Game } from './game.js';
 import { Controls } from './controls.js';
+import { Game } from './game.js';
 import { stageShot } from './shots.js';
-
-const canvas = document.getElementById('view');
-const renderer = new Renderer(canvas);
-const hud = new Hud();
-const audio = new Audio();
+import { RULES } from './config.js';
 
 const params = new URLSearchParams(window.location.search);
-const seedParam = Number.parseInt(params.get('seed') || '7', 10);
-const seed = Number.isFinite(seedParam) ? seedParam : 7;
 const shot = params.get('shot');
+const seedParam = Number(params.get('seed'));
+const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : RULES.startSeeds + 1;
 
-const game = new Game({ renderer, hud, audio, seed });
-const controls = new Controls(canvas, game);
+const renderer = new Renderer(document.getElementById('stage'));
+const world = new World(seed);
+const mesher = new Mesher(world);
+const player = new Player(world);
+const garden = new SpireGarden(world, seed);
+const sound = new Sound();
+
+let game;
+const hud = new Hud({
+  onStart: () => game.start(),
+  onResume: () => game.resume(),
+  onRestart: () => game.start(),
+});
+
+game = new Game({ world, player, garden, renderer, hud, sound });
+game.setMesher(mesher);
+const controls = new Controls(renderer.canvas, game);
 game.attachControls(controls);
 
-const playButton = document.getElementById('btn-play');
-if (playButton) playButton.addEventListener('click', () => game.start());
-const resumeButton = document.getElementById('btn-resume');
-if (resumeButton) resumeButton.addEventListener('click', () => game.resume());
-const restartButton = document.getElementById('btn-restart');
-if (restartButton) restartButton.addEventListener('click', () => game.restart());
-const pauseRestart = document.getElementById('btn-pause-restart');
-if (pauseRestart) pauseRestart.addEventListener('click', () => game.restart());
+hud.showTitle();
+hud.refresh(game);
 
-window.addEventListener('resize', () => renderer.resize());
-
-// Autoplay policies require a gesture: the first click on the page opens the audio context.
-window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
-
-if (shot) stageShot(game, shot);
-
-let framesBeforeReady = shot ? 3 : 0;
-let last = performance.now();
-
-function loop(now) {
-  const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
-  last = now;
-  game.update(dt);
-  if (framesBeforeReady > 0) {
-    framesBeforeReady -= 1;
-    if (framesBeforeReady === 0) window.__shotReady = true;
-  }
-  requestAnimationFrame(loop);
+// The title screen drifts around the isle; a shot freezes the camera instead.
+let orbit = 0.4;
+function titleCamera(dt) {
+  if (shot) return;
+  orbit += dt * 0.05;
+  const pos = new THREE.Vector3(Math.cos(orbit) * 31, 20, Math.sin(orbit) * 31);
+  const dx = -pos.x;
+  const dy = 4 - pos.y;
+  const dz = -pos.z;
+  const yaw = Math.atan2(-dx, -dz);
+  const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+  game.setFreeCam(pos, yaw, pitch);
 }
 
-requestAnimationFrame(loop);
+if (shot) document.body.classList.add(`shot-${shot}`);
+stageShot({ shot, game, renderer, world, player, garden, hud });
 
-// A small handle for debugging and for the screenshot runner.
-window.__seedspire = { game, renderer, hud, audio, controls };
+const clock = { last: performance.now() };
+let framesStaged = 0;
+
+function frame(now) {
+  const dt = Math.min(0.033, Math.max(0, (now - clock.last) / 1000));
+  clock.last = now;
+
+  if (!shot && game.state === 'title') titleCamera(dt);
+  game.update(dt, controls.input());
+  renderer.render();
+
+  if (shot && !window.__shotReady) {
+    framesStaged += 1;
+    if (framesStaged >= 3) {
+      window.setTimeout(() => {
+        window.__shotReady = true;
+      }, 80);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+window.addEventListener('resize', () => renderer.resize());
+window.__seedspire = { game, world, player, garden, renderer };
+requestAnimationFrame(frame);

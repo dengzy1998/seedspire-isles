@@ -1,147 +1,142 @@
-// Screenshot scenes: ?shot=start|play|build|end&seed=7 stages the game for a real render.
-// Each scene runs the game's own systems, then main.js sets window.__shotReady after a few frames.
+import { BLOCK } from './config.js';
 
-import { ISLAND, WORLD, BLOCKS } from './config.js';
-
-function topOf(game, x, z) {
-  return game.world.columnTop(Math.round(x), Math.round(z));
+function aim(pos, target) {
+  const dx = target.x - pos.x;
+  const dy = target.y - pos.y;
+  const dz = target.z - pos.z;
+  const flat = Math.hypot(dx, dz);
+  return {
+    yaw: Math.atan2(-dx, -dz),
+    pitch: Math.atan2(dy, flat),
+  };
 }
 
-function plantAt(game, x, z, age, glisten) {
-  const bx = Math.round(x);
-  const bz = Math.round(z);
-  const top = game.world.columnTop(bx, bz);
-  if (top < 0) return null;
-  if (game.world.isSolid(bx, top + 1, bz)) return null;
-  const spire = game.debugPlant(bx, top + 1, bz, age, glisten);
-  if (spire) game.spires.update(0);
-  return spire;
-}
-
-/** A garden of spires at every stage, so the twist reads at a glance. */
-function plantGarden(game) {
-  const cx = ISLAND.centerX;
-  const cz = ISLAND.centerZ;
-  const rows = [
-    { z: cz + 5, ages: [7.4, 7.0, 6.6, 7.6], glisten: [false, true, false, false] },
-    { z: cz + 2, ages: [4.6, 4.2, 3.8], glisten: [false, false, false] },
-    { z: cz - 1, ages: [2.2, 1.6], glisten: [false, false] },
-  ];
-  for (const row of rows) {
-    row.ages.forEach((age, i) => {
-      const x = cx - 5 + i * 3 - Math.floor(row.ages.length / 2);
-      plantAt(game, x, row.z, age, row.glisten[i]);
-    });
-  }
-}
-
-function setHud(game, values) {
-  game.timeLeft = values.timeLeft;
-  game.score = values.score;
-  game.blooms = values.blooms;
-  game.seeds = values.seeds;
-  game.blocks = values.blocks;
-  if (values.mode) game.mode = values.mode;
-  game.lastTickSecond = Math.ceil(game.timeLeft);
-  game.updateHud();
-}
-
-function stageStart(game) {
-  game.state = 'title';
-  game.hud.showTitle(game.seed);
-  game.renderer.setDusk(0);
-  game.titleAngle = 1.02;
-  const cx = ISLAND.centerX;
-  const cz = ISLAND.centerZ;
-  // A ring of mature spires makes the title's backdrop the game's own twist.
-  const ring = [
-    [-7, 6], [-3, 9], [1, 8], [5, 6], [8, 2],
-    [7, -2], [3, -4], [-1, -3], [-6, 0], [-9, 3],
-  ];
-  ring.forEach(([dx, dz], i) => {
-    plantAt(game, cx + dx, cz + dz, 6.4 + (i % 4) * 0.5, i === 3);
+function bloomTiles(world, garden, spots, stages) {
+  const tiles = world.plantingTiles();
+  spots.forEach(([x, z], i) => {
+    const tile = tiles.find((t) => t.x === x && t.z === z) || null;
+    const y = tile ? tile.y : (world.topAt(x, z) ?? 3) + 1;
+    if (world.get(x, y, z) !== BLOCK.air) return;
+    if (!garden.plant(x, y, z)) return;
+    const spire = garden.spires[garden.spires.length - 1];
+    garden.forceStage(spire, stages[i % stages.length], 6);
   });
-  game.frameTitleCamera();
 }
 
-function stagePlay(game) {
-  game.beginSilent();
-  plantGarden(game);
-  const cx = ISLAND.centerX;
-  const cz = ISLAND.centerZ;
-  const top = topOf(game, cx + 2, cz + 10);
-  game.placePlayerAt(cx + 2.5, top + 1.02, cz + 10.5, 0, -0.14);
-  // A dug-out block and a couple placed, so mining and building both show.
-  const digTop = topOf(game, cx - 6, cz + 8);
-  if (digTop > 0) game.world.set(cx - 6, digTop, cz + 8, BLOCKS.AIR);
-  setHud(game, { timeLeft: 131, score: 40, blooms: 4, seeds: 3, blocks: 9, mode: 'plant' });
-}
+/** Stage one of the four dossier scenes; the caller marks window.__shotReady afterwards. */
+export function stageShot({ shot, game, renderer, world, player, garden, hud }) {
+  hud.clearToasts();
+  game.score = 0;
+  game.blooms = 0;
+  game.seeds = 6;
+  game.blocks = 12;
+  game.timeLeft = 180;
 
-function stageBuild(game) {
-  game.beginSilent();
-  const cx = ISLAND.centerX;
-  const cz = ISLAND.centerZ;
-  const x0 = cx - 3;
-  const x1 = cx + 4;
-  const z0 = cz - 7;
-  const z1 = cz - 1;
-  let plazaTop = 0;
-  for (let x = x0; x <= x1; x++) {
-    for (let z = z0; z <= z1; z++) plazaTop = Math.max(plazaTop, topOf(game, x, z));
+  if (shot === 'start') {
+    renderer.setDusk(0.12);
+    bloomTiles(
+      world,
+      garden,
+      [[9, -5], [6, -7], [12, -2], [5, -9], [8, 2], [13, 3], [10, 6], [4, -4]],
+      [3, 2, 3, 1, 3, 2, 0, 3],
+    );
+    game.setMesher(game.mesher);
+    hud.showTitle();
+    game.state = 'title';
+    const pos = new THREE.Vector3(22, 9.5, 26);
+    const { yaw, pitch } = aim(pos, new THREE.Vector3(-2, 5.5, 0));
+    game.setFreeCam(pos, yaw, pitch);
+    return;
   }
-  plazaTop += 1;
-  for (let x = x0; x <= x1; x++) {
-    for (let z = z0; z <= z1; z++) {
-      const base = topOf(game, x, z);
-      for (let y = base + 1; y <= plazaTop; y++) game.world.set(x, y, z, BLOCKS.STONE);
-      game.world.set(x, plazaTop, z, BLOCKS.LOAM);
+
+  if (shot === 'play') {
+    renderer.setDusk(0.18);
+    bloomTiles(
+      world,
+      garden,
+      [[-3, -4], [-1, -5], [1, -4], [3, -5], [5, -4], [-5, -4], [0, -8], [-4, -8], [4, -8], [-2, -10], [2, -10], [6, -8]],
+      [3, 2, 3, 3, 1, 2, 3, 0, 2, 3, 1, 0],
+    );
+    // A small stack of placed blocks shows building in the same frame.
+    world.set(4, (world.topAt(4, -2) ?? 3) + 1, -2, BLOCK.hearthstone);
+    world.set(4, (world.topAt(4, -2) ?? 3) + 2, -2, BLOCK.hearthstone);
+    world.set(-4, (world.topAt(-4, -2) ?? 3) + 1, -2, BLOCK.slate);
+    game.setMesher(game.mesher);
+
+    const ground = world.topAt(0, 5) ?? 3;
+    player.pos.set(0.5, ground + 1, 5.2);
+    player.vel.set(0, 0, 0);
+    player.yaw = 0;
+    player.pitch = -0.07;
+    player.onGround = true;
+    game.freeCam = null;
+    game.state = 'view';
+
+    game.blooms = 9;
+    game.score = 90;
+    game.seeds = 3;
+    game.blocks = 8;
+    game.timeLeft = 132;
+    hud.showGame();
+    hud.refresh(game);
+    return;
+  }
+
+  if (shot === 'build') {
+    renderer.setDusk(0.42);
+    // A hearthstone plaza with a five-high arch: placed blocks, not terrain.
+    for (let x = -4; x <= 4; x++) {
+      for (let z = -4; z <= 4; z++) {
+        if ((x + z) % 2 === 0) world.set(x, 4, z, BLOCK.hearthstone);
+        else world.set(x, 4, z, BLOCK.slate);
+      }
     }
+    for (let y = 5; y <= 9; y++) {
+      world.set(-3, y, 0, BLOCK.hearthstone);
+      world.set(3, y, 0, BLOCK.hearthstone);
+    }
+    for (let x = -3; x <= 3; x++) world.set(x, 10, 0, BLOCK.hearthstone);
+    world.set(-3, 11, 0, BLOCK.sunbloom);
+    world.set(3, 11, 0, BLOCK.glisten);
+    world.set(0, 11, 0, BLOCK.sunbloom);
+    world.set(0, 5, 4, BLOCK.slate);
+    world.set(-2, 5, 4, BLOCK.mossbed);
+
+    bloomTiles(
+      world,
+      garden,
+      [[-6, -5], [-7, 2], [7, -2], [6, 4], [-4, -8], [5, -8], [-8, -5], [8, 0], [1, -9], [-1, -7]],
+      [3, 3, 3, 2, 3, 3, 2, 3, 3, 3],
+    );
+    game.setMesher(game.mesher);
+
+    game.freeCam = null;
+    game.state = 'view';
+    const pos = new THREE.Vector3(13, 12.5, 17);
+    const { yaw, pitch } = aim(pos, new THREE.Vector3(0, 6.5, 0));
+    game.setFreeCam(pos, yaw, pitch);
+
+    game.blooms = 16;
+    game.score = 170;
+    game.seeds = 2;
+    game.blocks = 6;
+    game.timeLeft = 96;
+    hud.showGame();
+    hud.refresh(game);
+    return;
   }
-  // Two pillars and a lintel make a silhouette worth building.
-  for (let y = plazaTop + 1; y <= plazaTop + 3; y++) {
-    game.world.set(x0 + 1, y, z0 + 1, BLOCKS.STONE);
-    game.world.set(x1 - 1, y, z0 + 1, BLOCKS.STONE);
-  }
-  for (let x = x0 + 1; x <= x1 - 1; x++) game.world.set(x, plazaTop + 4, z0 + 1, BLOCKS.STONE);
-  game.world.set(x0 + 1, plazaTop + 4, z0 + 1, BLOCKS.EMBER);
-  game.world.set(x1 - 1, plazaTop + 4, z0 + 1, BLOCKS.EMBER);
 
-  game.debugPlant(cx - 1, plazaTop + 1, cz - 3, 7.2);
-  game.debugPlant(cx + 2, plazaTop + 1, cz - 2, 6.8, true);
-  game.debugPlant(cx - 1, plazaTop + 1, cz - 5, 4.4);
-  game.spires.update(0);
-
-  const standZ = cz + 11;
-  const standTop = topOf(game, cx + 1, standZ);
-  game.placePlayerAt(cx + 1.5, standTop + 1.02, standZ + 0.5, 0, 0.02);
-  setHud(game, { timeLeft: 102, score: 90, blooms: 9, seeds: 2, blocks: 7, mode: 'build' });
+  // Dusk: the losing screen over a darkened isle.
+  renderer.setDusk(1);
+  bloomTiles(world, garden, [[-4, -5], [0, -7], [4, -5], [-6, -2], [6, -2], [2, -9]], [3, 3, 3, 3, 3, 3]);
+  game.setMesher(game.mesher);
+  game.score = 170;
+  game.blooms = 16;
+  game.best = 190;
+  game.endReason = 'dusk';
+  game.state = 'over';
+  hud.showEnd(game, false);
+  const pos = new THREE.Vector3(19, 9, 24);
+  const { yaw, pitch } = aim(pos, new THREE.Vector3(-1, 3, 0));
+  game.setFreeCam(pos, yaw, pitch);
 }
-
-function stageEnd(game) {
-  game.beginSilent();
-  const cx = ISLAND.centerX;
-  const cz = ISLAND.centerZ;
-  plantAt(game, cx + 12, cz + 11, 7.6);
-  plantAt(game, cx + 14, cz + 15, 7.2, true);
-  plantAt(game, cx + 10, cz + 7, 5.4);
-  setHud(game, { timeLeft: 0, score: 120, blooms: 12, seeds: 0, blocks: 3 });
-  const rimTop = topOf(game, cx + 8, cz + 12);
-  const eye = { x: cx + 6.5, y: rimTop + 3.2, z: cz + 12.5 };
-  const target = { x: cx + 30, y: WORLD.groundY - 4, z: cz + 3 };
-  const yawPitch = game.renderer.lookFrom(eye, target);
-  game.end(false, 'dusk');
-  game.renderer.setDusk(1);
-  game.renderer.setTarget(null);
-  game.renderer.setCamera(eye, yawPitch.yaw, yawPitch.pitch);
-}
-
-/** Stage one scene by name. Unknown names leave the title screen in place. */
-export function stageShot(game, shot) {
-  if (shot === 'start') stageStart(game);
-  else if (shot === 'play') stagePlay(game);
-  else if (shot === 'build') stageBuild(game);
-  else if (shot === 'end') stageEnd(game);
-  return shot;
-}
-
-export const SHOT_NAMES = ['start', 'play', 'build', 'end'];

@@ -1,118 +1,109 @@
-// The HUD and the screens around the game: title, play, pause and the two ways a run ends.
-// This module only reads and writes the DOM; the game decides what the numbers are.
+import { RULES } from './config.js';
 
 const byId = (id) => document.getElementById(id);
 
-export function formatClock(seconds) {
-  const whole = Math.max(0, Math.ceil(seconds));
-  const mins = Math.floor(whole / 60);
-  const secs = whole % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
+/** Titles, the bloom HUD, toasts and the end card. Plain DOM over the canvas. */
 export class Hud {
-  constructor() {
-    this.title = byId('title');
+  constructor(actions = {}) {
     this.hud = byId('hud');
-    this.pause = byId('pause');
-    this.end = byId('end');
-    this.el = {
-      blooms: byId('blooms'),
-      goal: byId('goal'),
-      score: byId('score'),
-      timer: byId('timer'),
-      duskState: byId('duskState'),
-      seeds: byId('seeds'),
-      blocks: byId('blocks'),
-      mode: byId('mode'),
-      bloomFill: byId('bloomFill'),
-      hint: byId('hint'),
-      toasts: byId('toasts'),
-      endTitle: byId('endTitle'),
-      endEyebrow: byId('endEyebrow'),
-      endText: byId('endText'),
-      endStats: byId('endStats'),
-      seedNote: byId('seedNote'),
-    };
-    this.toastTimers = new Set();
+    this.titleScreen = byId('titleScreen');
+    this.pauseScreen = byId('pauseScreen');
+    this.endScreen = byId('endScreen');
+    this.bloomCount = byId('bloomCount');
+    this.bloomBar = byId('bloomBar');
+    this.clock = byId('clock');
+    this.timeCard = byId('timeCard');
+    this.score = byId('score');
+    this.seedCount = byId('seedCount');
+    this.blockCount = byId('blockCount');
+    this.toasts = byId('toasts');
+    this.endKicker = byId('endKicker');
+    this.endTitle = byId('endTitle');
+    this.endText = byId('endText');
+    this.endScore = byId('endScore');
+    this.endBlooms = byId('endBlooms');
+    this.endBest = byId('endBest');
+    this.lastClock = '';
+    byId('startButton').addEventListener('click', () => actions.onStart?.());
+    byId('resumeButton').addEventListener('click', () => actions.onResume?.());
+    byId('restartButton').addEventListener('click', () => actions.onRestart?.());
   }
 
-  showTitle(seed) {
-    this.title.classList.remove('hidden');
+  showTitle() {
+    this.titleScreen.classList.remove('hidden');
     this.hud.classList.add('hidden');
-    this.pause.classList.add('hidden');
-    this.end.classList.add('hidden');
-    if (this.el.seedNote) this.el.seedNote.textContent = `island seed ${seed}`;
+    this.pauseScreen.classList.add('hidden');
+    this.endScreen.classList.add('hidden');
   }
 
-  beginPlay() {
-    this.title.classList.add('hidden');
-    this.pause.classList.add('hidden');
-    this.end.classList.add('hidden');
+  showGame() {
+    this.titleScreen.classList.add('hidden');
+    this.pauseScreen.classList.add('hidden');
+    this.endScreen.classList.add('hidden');
     this.hud.classList.remove('hidden');
   }
 
   showPause() {
-    this.pause.classList.remove('hidden');
+    this.pauseScreen.classList.remove('hidden');
   }
 
   hidePause() {
-    this.pause.classList.add('hidden');
+    this.pauseScreen.classList.add('hidden');
   }
 
-  showEnd({ won, reason, stats }) {
-    this.end.classList.remove('hidden');
+  showEnd(game, win) {
     this.hud.classList.add('hidden');
-    const eyebrow = won ? 'The island held its light' : reason === 'fall' ? 'The sky kept its own' : 'The last light went';
-    this.el.endEyebrow.textContent = eyebrow;
-    this.el.endTitle.textContent = won ? 'DUSK HELD' : reason === 'fall' ? 'LOST TO THE SKY' : 'DUSK FELL';
-    this.el.endTitle.className = won ? 'win' : 'lose';
-    this.el.endText.textContent = won
-      ? 'Every planted spire came into bloom before the sun slipped away. The island glows.'
-      : reason === 'fall'
-        ? 'One step beyond the island edge and the dusk took the rest. The spires keep growing without you.'
-        : 'The light ran out before the last sunbloom opened. The island goes quiet.';
-    this.el.endStats.innerHTML = stats;
+    this.titleScreen.classList.add('hidden');
+    this.pauseScreen.classList.add('hidden');
+    let kicker = 'The light is gone';
+    let title = 'Dusk fell';
+    let text = 'The spires went dark before the garden bloomed.';
+    if (win) {
+      kicker = 'The garden answers';
+      title = 'Seedspire blooms';
+      text = 'Twenty-four blooms blaze against the last light. The isle keeps its glow.';
+    } else if (game.endReason === 'fall') {
+      kicker = 'The isle let go';
+      title = 'A long way down';
+      text = 'You stepped past the mossbed and the dusk swallowed the fall.';
+    }
+    this.endKicker.textContent = kicker;
+    this.endTitle.textContent = title;
+    this.endTitle.className = `end-title ${win ? 'win' : 'lose'}`;
+    this.endText.textContent = text;
+    this.endScore.textContent = String(game.score);
+    this.endBlooms.textContent = String(game.blooms);
+    this.endBest.textContent = String(game.best);
+    this.endScreen.classList.remove('hidden');
   }
 
-  hideEnd() {
-    this.end.classList.add('hidden');
-  }
+  refresh(game) {
+    const bloomCount = Math.min(RULES.bloomGoal, game.blooms);
+    this.bloomCount.textContent = String(bloomCount);
+    this.bloomBar.style.width = `${(bloomCount / RULES.bloomGoal) * 100}%`;
+    this.score.textContent = String(game.score);
+    this.seedCount.textContent = String(game.seeds);
+    this.blockCount.textContent = String(game.blocks);
 
-  update(state) {
-    this.el.blooms.textContent = String(state.blooms);
-    this.el.goal.textContent = String(state.goal);
-    this.el.score.textContent = String(state.score);
-    this.el.seeds.textContent = String(state.seeds);
-    this.el.blocks.textContent = String(state.blocks);
-    this.el.timer.textContent = formatClock(state.timeLeft);
-    this.el.timer.classList.toggle('urgent', Boolean(state.urgent));
-    const dusk = state.timeLeft > 120 ? 'golden hour' : state.timeLeft > 60 ? 'the light is thinning' : state.timeLeft > 24 ? 'the sun is low' : 'the last light';
-    this.el.duskState.textContent = state.ready > 0 ? `${state.ready} bloom${state.ready === 1 ? '' : 's'} ready` : dusk;
-    this.el.mode.textContent = state.mode === 'plant' ? 'PLANT MODE' : 'BUILD MODE';
-    this.el.mode.className = `mode ${state.mode}`;
-    const pct = Math.min(100, (state.blooms / state.goal) * 100);
-    this.el.bloomFill.style.width = `${pct}%`;
-    this.el.hint.textContent = state.hint || '';
-    this.el.hint.classList.toggle('on', Boolean(state.hint));
-  }
-
-  toast(text, kind = 'info') {
-    const node = document.createElement('div');
-    node.className = `toast ${kind}`;
-    node.textContent = text;
-    this.el.toasts.appendChild(node);
-    const timer = window.setTimeout(() => {
-      node.classList.add('gone');
-      window.setTimeout(() => node.remove(), 320);
-      this.toastTimers.delete(timer);
-    }, 2200);
-    this.toastTimers.add(timer);
+    const seconds = Math.max(0, Math.ceil(game.timeLeft));
+    const label = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    if (label !== this.lastClock) {
+      this.clock.textContent = label;
+      this.lastClock = label;
+    }
+    this.timeCard.classList.toggle('low', seconds <= 30);
   }
 
   clearToasts() {
-    for (const timer of this.toastTimers) window.clearTimeout(timer);
-    this.toastTimers.clear();
-    this.el.toasts.textContent = '';
+    this.toasts.textContent = '';
+  }
+
+  toast(text, tone = '') {
+    const node = document.createElement('div');
+    node.className = `toast ${tone}`.trim();
+    node.textContent = text;
+    this.toasts.appendChild(node);
+    window.setTimeout(() => node.remove(), 1500);
+    while (this.toasts.children.length > 4) this.toasts.firstElementChild.remove();
   }
 }

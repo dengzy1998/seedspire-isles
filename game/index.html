@@ -1,219 +1,178 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seedspire — a dusk voxel garden</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23241a3d'/%3E%3Ccircle cx='16' cy='12' r='6' fill='%23ffcf72'/%3E%3Crect x='14' y='17' width='4' height='10' fill='%2379f0c4'/%3E%3C/svg%3E">
 <style>
-  :root {
-    --ink: #f6ecd9;
-    --dim: #c9bba4;
-    --faint: #8d8070;
-    --amber: #ffcf7a;
-    --gold: #ffb44e;
-    --moss: #b8e07a;
-    --glow: #9af2ff;
-    --panel: rgba(18, 14, 29, 0.58);
-    --line: rgba(255, 214, 140, 0.22);
-    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  :root{
+    --ink:#f6eedf; --dim:#b9aecb; --gold:#ffcf72; --rose:#ff8f8f;
+    --teal:#79f0c4; --violet:#241a3d; --panel:rgba(20,14,36,.72);
+    --line:rgba(255,207,114,.28);
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #14101f; color: var(--ink); font-family: var(--sans); }
-  canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  .hidden { display: none !important; }
-
-  /* ------------------------------- HUD ------------------------------- */
-  .hud { position: fixed; inset: 0; pointer-events: none; user-select: none; }
-  .panel {
-    position: absolute;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 12px 16px 13px;
-    backdrop-filter: blur(7px);
-    -webkit-backdrop-filter: blur(7px);
-    box-shadow: 0 10px 30px rgba(6, 4, 12, 0.35), inset 0 1px 0 rgba(255, 231, 184, 0.08);
-  }
-  .label { font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; color: #d5b184; }
-  .big-value { font-family: var(--serif); font-size: 30px; line-height: 1.05; margin-top: 4px; color: var(--ink); }
-  .big-value .muted { color: var(--faint); font-size: 18px; }
-  .muted { color: var(--dim); }
-  .small { font-size: 11px; letter-spacing: 0.04em; }
-  .blooms-panel { top: 20px; left: 20px; width: 222px; }
-  .track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); margin-top: 10px; overflow: hidden; }
-  #bloomFill { height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, #d98a3d, var(--gold) 60%, #ffe79c); transition: width 0.3s ease; box-shadow: 0 0 14px rgba(255, 190, 90, 0.55); }
-  .score-line { margin-top: 9px; font-size: 12px; color: var(--dim); letter-spacing: 0.04em; }
-  .score-line b { color: var(--amber); font-weight: 650; }
-  .dusk-panel { top: 20px; right: 20px; text-align: right; min-width: 152px; }
-  #timer { font-variant-numeric: tabular-nums; font-size: 34px; }
-  #timer.urgent { color: #ff9d7d; text-shadow: 0 0 18px rgba(255, 110, 80, 0.5); }
-  .bag-panel { left: 20px; bottom: 20px; width: 190px; }
-  .bag-row { display: flex; align-items: baseline; justify-content: space-between; padding: 3px 0; }
-  .bag-row b { font-family: var(--serif); font-size: 24px; font-weight: 600; color: var(--ink); }
-  .mode { margin-top: 9px; font-size: 10px; letter-spacing: 0.2em; font-weight: 700; padding: 5px 8px; border-radius: 6px; text-align: center; border: 1px solid rgba(184, 224, 122, 0.4); color: var(--moss); background: rgba(120, 170, 70, 0.14); }
-  .mode.build { border-color: rgba(159, 208, 255, 0.4); color: #9fd0ff; background: rgba(90, 140, 210, 0.14); }
-  .keys { margin-top: 8px; font-size: 10px; letter-spacing: 0.08em; color: var(--faint); text-align: center; }
-  #crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); opacity: 0.9; }
-  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 245, 224, 0.9); box-shadow: 0 0 4px rgba(0, 0, 0, 0.6); }
-  #crosshair::before { left: 50%; top: 0; width: 1.5px; height: 100%; transform: translateX(-50%); }
-  #crosshair::after { top: 50%; left: 0; height: 1.5px; width: 100%; transform: translateY(-50%); }
-  .hint {
-    position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%);
-    padding: 7px 14px; border-radius: 99px; font-size: 12px; letter-spacing: 0.03em;
-    color: #f1e5cf; background: rgba(16, 12, 25, 0.62); border: 1px solid rgba(255, 224, 160, 0.18);
-    opacity: 0; transition: opacity 0.18s ease; white-space: nowrap;
-  }
-  .hint.on { opacity: 1; }
-  .toasts { position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); display: flex; flex-direction: column-reverse; gap: 7px; align-items: center; }
-  .toast {
-    padding: 8px 16px; border-radius: 99px; font-size: 13px; letter-spacing: 0.02em;
-    background: rgba(20, 15, 30, 0.78); border: 1px solid rgba(255, 223, 160, 0.28);
-    color: #f7ecd8; box-shadow: 0 8px 24px rgba(4, 2, 10, 0.4);
-    animation: pop 0.22s ease-out; transition: opacity 0.3s ease, transform 0.3s ease;
-  }
-  .toast.good { border-color: rgba(255, 205, 100, 0.6); color: #ffe6a8; }
-  .toast.glisten { border-color: rgba(154, 242, 255, 0.65); color: #c9fbff; }
-  .toast.warn { border-color: rgba(255, 150, 120, 0.5); color: #ffcdbb; }
-  .toast.gone { opacity: 0; transform: translateY(-6px); }
-  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-
-  /* ----------------------------- overlays ----------------------------- */
-  .overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; }
-  .title-screen {
-    justify-content: flex-start;
-    padding-left: clamp(26px, 7vw, 110px);
-    background: linear-gradient(100deg, rgba(10, 8, 18, 0.95) 0%, rgba(10, 8, 18, 0.87) 33%, rgba(10, 8, 18, 0.36) 58%, rgba(10, 8, 18, 0.02) 82%);
-  }
-  .title-card { width: min(560px, 48vw); animation: rise 0.5s ease-out; }
-  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-  .eyebrow { margin: 0 0 14px; font-size: 11px; letter-spacing: 0.34em; text-transform: uppercase; color: #e5a962; }
-  h1 {
-    margin: 0 0 16px; font-family: var(--serif); font-weight: 600;
-    font-size: clamp(54px, 6.6vw, 92px); line-height: 0.88; letter-spacing: 0.06em;
-    color: #ffedc6; text-shadow: 0 4px 40px rgba(255, 146, 70, 0.28);
-  }
-  h1 span { color: var(--gold); display: block; font-style: italic; letter-spacing: 0.03em; }
-  .tagline { margin: 0 0 22px; font-size: 17px; line-height: 1.5; color: #f0e2cb; max-width: 30em; }
-  .how { display: grid; gap: 7px; margin-bottom: 18px; font-size: 13px; color: #c7b9a3; }
-  .how b { color: var(--amber); font-weight: 650; }
-  .goal { margin: 0 0 26px; font-size: 13px; line-height: 1.65; color: #b9ab97; max-width: 34em; }
-  .goal b { color: #f4dcae; font-weight: 650; }
-  .big {
-    appearance: none; border: 0; cursor: pointer; font-family: var(--sans); font-weight: 750;
-    font-size: 15px; letter-spacing: 0.04em; color: #2a1808; padding: 15px 28px; border-radius: 9px;
-    background: linear-gradient(180deg, #ffd98b, #eda443);
-    box-shadow: 0 10px 28px rgba(240, 156, 60, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-    transition: transform 0.12s ease, box-shadow 0.12s ease;
-  }
-  .big:hover { transform: translateY(-1px); box-shadow: 0 14px 34px rgba(240, 156, 60, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55); }
-  .big:active { transform: translateY(1px); }
-  .note { margin: 18px 0 0; font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; color: #7e7263; }
-  .ghost {
-    appearance: none; cursor: pointer; font-family: var(--sans); font-size: 13px; letter-spacing: 0.06em;
-    color: #f0e3ca; padding: 12px 20px; border-radius: 9px; background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 226, 176, 0.26);
-  }
-  .ghost:hover { background: rgba(255, 255, 255, 0.11); }
-
-  .dim-overlay { background: rgba(9, 7, 15, 0.66); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); justify-content: center; }
-  .card {
-    width: min(430px, 80vw); text-align: center; padding: 34px 32px 32px; border-radius: 16px;
-    background: rgba(21, 16, 32, 0.82); border: 1px solid rgba(255, 220, 160, 0.2);
-    box-shadow: 0 26px 70px rgba(3, 2, 8, 0.55);
-  }
-  .card h2 { margin: 0 0 7px; font-family: var(--serif); font-weight: 600; font-size: 34px; letter-spacing: 0.04em; color: #ffe9bf; }
-  .card p { margin: 0 0 20px; font-size: 13px; line-height: 1.55; color: #c6b8a2; }
-  .card .big { width: 100%; }
-  .card .ghost { width: 100%; margin-top: 10px; }
-
-  .end-screen { justify-content: center; background: radial-gradient(ellipse at 50% 42%, rgba(9, 7, 16, 0.45) 0%, rgba(9, 7, 16, 0.78) 72%); }
-  .end-card {
-    width: min(520px, 84vw); text-align: center; padding: 36px 38px 34px; border-radius: 18px;
-    background: linear-gradient(180deg, rgba(25, 18, 36, 0.86), rgba(14, 10, 23, 0.9));
-    border: 1px solid rgba(255, 214, 150, 0.22);
-    box-shadow: 0 30px 80px rgba(2, 1, 6, 0.6), inset 0 1px 0 rgba(255, 236, 200, 0.08);
-  }
-  .end-card h2 { margin: 0 0 12px; font-family: var(--serif); font-size: clamp(38px, 5vw, 58px); letter-spacing: 0.05em; line-height: 1; }
-  .end-card h2.win { color: #ffe29a; text-shadow: 0 0 36px rgba(255, 194, 90, 0.4); }
-  .end-card h2.lose { color: #ffb08e; text-shadow: 0 0 30px rgba(255, 120, 90, 0.22); }
-  .end-card p { margin: 0 auto 18px; max-width: 36em; font-size: 13.5px; line-height: 1.6; color: #cbbca4; }
-  .end-stats {
-    display: inline-block; margin-bottom: 24px; padding: 8px 16px; border-radius: 99px;
-    font-size: 12.5px; letter-spacing: 0.03em; color: #f3e4c8;
-    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 226, 175, 0.18);
-  }
-  .end-card .big { min-width: 240px; }
-  .end-card .note { margin-top: 18px; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#120d22;color:var(--ink);
+    font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  #stage{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%;outline:none}
+  .hidden{display:none !important}
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:20;
+    background:radial-gradient(ellipse at 50% 30%,rgba(60,38,86,.25),rgba(10,7,20,.78))}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;
+    box-shadow:0 24px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+    backdrop-filter:blur(7px);padding:34px 40px;max-width:640px;text-align:center}
+  .kicker{letter-spacing:.34em;text-transform:uppercase;font-size:11px;color:var(--teal);margin:0 0 10px}
+  h1{font-family:Georgia,"Times New Roman",serif;font-weight:600;letter-spacing:.05em;
+    font-size:clamp(44px,7vw,76px);line-height:.95;margin:0 0 14px;
+    background:linear-gradient(180deg,#fff3cf 10%,#ffcf72 58%,#ff9d6b 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 10px 40px rgba(255,180,90,.18)}
+  .tag{font-family:Georgia,serif;font-style:italic;font-size:18px;color:var(--ink);margin:0 auto 22px;max-width:460px;line-height:1.5}
+  .tag em{color:var(--gold);font-style:normal}
+  .keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 22px;margin:0 auto 26px;
+    text-align:left;font-size:13.5px;color:var(--dim);max-width:460px}
+  .keys b{color:var(--ink);font-weight:600}
+  kbd{display:inline-block;min-width:22px;padding:1px 6px;margin-right:6px;border-radius:5px;
+    border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.07);
+    font-family:inherit;font-size:11.5px;color:var(--ink);text-align:center}
+  .goal-line{font-size:13px;color:var(--dim);letter-spacing:.04em;margin:0 0 22px}
+  .goal-line b{color:var(--gold)}
+  button{font-family:inherit;cursor:pointer;border:0;border-radius:999px;font-size:16px;letter-spacing:.06em;
+    padding:14px 42px;color:#211631;background:linear-gradient(180deg,#ffe1a0,#ffbf5e);
+    box-shadow:0 10px 30px rgba(255,180,90,.28), inset 0 1px 0 #fff8;transition:transform .12s ease, filter .12s}
+  button:hover{transform:translateY(-1px);filter:brightness(1.05)}
+  button:active{transform:translateY(1px)}
+  .sub{margin:18px 0 0;font-size:12px;color:rgba(185,174,203,.85)}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:10;font-size:14px}
+  .hud-top{display:flex;justify-content:space-between;align-items:flex-start;padding:18px 22px;gap:16px}
+  .hud-card{background:rgba(18,12,34,.55);border:1px solid rgba(255,255,255,.09);border-radius:12px;
+    padding:10px 16px;backdrop-filter:blur(4px);box-shadow:0 8px 26px rgba(0,0,0,.25)}
+  .hud-goal .label,.hud-time .label,.hud-score .label{font-size:10px;letter-spacing:.22em;color:var(--dim);text-transform:uppercase}
+  .hud-goal .value{font-family:Georgia,serif;font-size:22px;color:var(--gold);margin-top:2px}
+  .bar{width:190px;height:6px;border-radius:4px;background:rgba(255,255,255,.11);margin-top:8px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,#7ef0c0,#ffcf72);transition:width .3s}
+  .hud-time{text-align:center}
+  .hud-time .clock{font-family:Georgia,serif;font-size:30px;letter-spacing:.06em;margin-top:2px}
+  .hud-time.low .clock{color:var(--rose);animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.55}}
+  body.shot-start #titleScreen{justify-content:flex-start;padding-left:5vw}
+  body.shot-start .panel{max-width:560px}
+  body.shot-start .keys{grid-template-columns:1fr;gap:7px 0}
+  body.shot-start h1{font-size:64px}
+  .hud-score{text-align:right}
+  .hud-score .value{font-family:Georgia,serif;font-size:26px;color:var(--ink);margin-top:2px}
+  .hud-bottom{position:absolute;left:22px;bottom:20px;display:flex;gap:10px;align-items:flex-end}
+  .pip-card{display:flex;gap:14px;align-items:center;padding:10px 16px}
+  .pip{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
+  .pip b{font-size:18px;color:var(--ink);font-family:Georgia,serif}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block;box-shadow:0 0 8px currentColor}
+  .dot.seed{background:var(--teal);color:var(--teal)}
+  .dot.stone{background:#b7a7ff;color:#b7a7ff}
+  .hint{position:absolute;bottom:22px;right:22px;font-size:12px;color:rgba(246,238,223,.66);text-align:right;
+    line-height:1.7;background:rgba(18,12,34,.42);padding:8px 12px;border-radius:10px}
+  .hint kbd{min-width:0;padding:0 5px;font-size:10.5px;margin-right:3px}
+  #crosshair{position:fixed;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);
+    z-index:11;pointer-events:none;opacity:.9}
+  #crosshair:before,#crosshair:after{content:"";position:absolute;background:rgba(255,244,218,.85);border-radius:2px;
+    box-shadow:0 0 6px rgba(255,207,114,.5)}
+  #crosshair:before{left:8px;top:2px;width:2px;height:14px}
+  #crosshair:after{top:8px;left:2px;height:2px;width:14px}
+  #toasts{position:fixed;left:50%;top:24%;transform:translateX(-50%);z-index:12;pointer-events:none;
+    display:flex;flex-direction:column;align-items:center;gap:6px}
+  .toast{font-family:Georgia,serif;font-size:20px;color:var(--gold);text-shadow:0 2px 18px rgba(0,0,0,.8);
+    animation:rise 1.5s ease forwards}
+  .toast.good{color:var(--teal)}
+  .toast.bad{color:var(--rose)}
+  @keyframes rise{0%{opacity:0;transform:translateY(10px)}15%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-26px)}}
+  .end-title{font-family:Georgia,serif;font-size:52px;margin:0 0 8px;letter-spacing:.03em}
+  .end-title.win{color:var(--gold)}
+  .end-title.lose{color:var(--rose)}
+  .end-score{display:flex;gap:30px;justify-content:center;margin:22px 0 26px}
+  .end-score div{font-size:11px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+  .end-score b{display:block;font-family:Georgia,serif;font-size:30px;color:var(--ink);letter-spacing:0;margin-top:4px}
+  .pause-title{font-family:Georgia,serif;font-size:38px;margin:0 0 6px}
+  .pause-sub{color:var(--dim);font-size:14px;margin:0 0 24px}
 </style>
 </head>
 <body>
-<canvas id="view"></canvas>
+<div id="stage"></div>
 
-<div id="hud" class="hud hidden">
-  <div class="panel blooms-panel">
-    <div class="label">Sunblooms</div>
-    <div class="big-value"><span id="blooms">0</span><span class="muted"> / <span id="goal">24</span></span></div>
-    <div class="track"><div id="bloomFill"></div></div>
-    <div class="score-line">Score <b id="score">0</b></div>
-  </div>
-
-  <div class="panel dusk-panel">
-    <div class="label">Dusk</div>
-    <div id="timer" class="big-value">3:00</div>
-    <div id="duskState" class="muted small">golden hour</div>
-  </div>
-
-  <div class="panel bag-panel">
-    <div class="bag-row"><span class="label">Seeds</span><b id="seeds">6</b></div>
-    <div class="bag-row"><span class="label">Blocks</span><b id="blocks">12</b></div>
-    <div id="mode" class="mode">PLANT MODE</div>
-    <div class="keys">1 plant · 2 build · wheel</div>
-  </div>
-
-  <div id="crosshair"></div>
-  <div id="hint" class="hint"></div>
-  <div id="toasts" class="toasts"></div>
-</div>
-
-<div id="title" class="overlay title-screen">
-  <div class="title-card">
-    <p class="eyebrow">A dusk-lit voxel garden</p>
-    <h1>Seed<span>Spire</span></h1>
-    <p class="tagline">Plant seeds in the island's soil. In seconds they rise into sunbloom spires — and the last light is your clock.</p>
-    <div class="how">
-      <div><b>WASD</b> walk · <b>Mouse</b> look · <b>Space</b> jump · <b>Shift</b> run</div>
-      <div><b>Left click</b> mine or harvest · <b>Right click</b> plant or build</div>
-      <div><b>1</b> plant mode · <b>2</b> build mode · <b>Esc</b> pause</div>
+<div id="hud" class="hidden">
+  <div class="hud-top">
+    <div class="hud-card hud-goal">
+      <div class="label">Sunblooms</div>
+      <div class="value"><span id="bloomCount">0</span> / 24</div>
+      <div class="bar"><i id="bloomBar"></i></div>
     </div>
-    <p class="goal">Harvest <b>24 sunblooms</b> before the dusk timer runs out at <b>3:00</b>. A rare <b>glistenbloom</b> is worth more and seeds two more. You start with 6 seeds and 12 blocks: dig for more, and keep your footing — the island has edges.</p>
-    <button id="btn-play" class="big">Plant the first seed</button>
-    <p id="seedNote" class="note">island seed 7</p>
+    <div class="hud-card hud-time" id="timeCard">
+      <div class="label">Dusk in</div>
+      <div class="clock" id="clock">3:00</div>
+    </div>
+    <div class="hud-card hud-score">
+      <div class="label">Score</div>
+      <div class="value" id="score">0</div>
+    </div>
+  </div>
+  <div class="hud-bottom">
+    <div class="hud-card pip-card">
+      <span class="pip"><span class="dot seed"></span><b id="seedCount">6</b> seeds</span>
+      <span class="pip"><span class="dot stone"></span><b id="blockCount">12</b> blocks</span>
+    </div>
+  </div>
+  <div class="hint">
+    <kbd>LMB</kbd> mine &middot; harvest blooms<br>
+    <kbd>RMB</kbd> plant on mossbed &middot; place block<br>
+    <kbd>Esc</kbd> pause
+  </div>
+  <div id="crosshair"></div>
+</div>
+<div id="toasts"></div>
+
+<div id="titleScreen" class="overlay">
+  <div class="panel">
+    <p class="kicker">A dusk voxel garden</p>
+    <h1>Seedspire</h1>
+    <p class="tag">Plant seeds on the mossbed and they rise into glowing spires. Harvest <em>24 sunblooms</em> before the last light fades.</p>
+    <div class="goal-line">Goal <b>24 sunblooms</b> &middot; 3:00 of dusk &middot; fall off the isle and it is over</div>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
+      <span><kbd>Mouse</kbd> look</span>
+      <span><kbd>Space</kbd> jump</span>
+      <span><kbd>LMB</kbd> mine / harvest</span>
+      <span><kbd>RMB</kbd> plant seed / place</span>
+      <span><kbd>Esc</kbd> pause</span>
+    </div>
+    <button id="startButton">Begin the planting</button>
+    <p class="sub">A rare glisten bloom hides among the spires: +25 score and 2 seeds.</p>
   </div>
 </div>
 
-<div id="pause" class="overlay dim-overlay hidden">
-  <div class="card">
-    <p class="eyebrow">The garden waits</p>
-    <h2>Paused</h2>
-    <p>The dusk clock only runs while you play. Take a breath, then step back onto the island.</p>
-    <button id="btn-resume" class="big">Keep growing</button>
-    <button id="btn-pause-restart" class="ghost">Start a new island</button>
+<div id="pauseScreen" class="overlay hidden">
+  <div class="panel">
+    <h2 class="pause-title">Dusk holds its breath</h2>
+    <p class="pause-sub">The isle is paused. Click below to keep gardening.</p>
+    <button id="resumeButton">Resume</button>
+    <p class="sub">or press <kbd>P</kbd> / <kbd>Esc</kbd></p>
   </div>
 </div>
 
-<div id="end" class="overlay end-screen hidden">
-  <div class="end-card">
-    <p id="endEyebrow" class="eyebrow">The last light went</p>
-    <h2 id="endTitle" class="lose">DUSK FELL</h2>
-    <p id="endText"></p>
-    <div id="endStats" class="end-stats"></div>
-    <div><button id="btn-restart" class="big">Grow another island</button></div>
-    <p class="note">R to restart · a new island every run</p>
+<div id="endScreen" class="overlay hidden">
+  <div class="panel">
+    <p class="kicker" id="endKicker">The light is gone</p>
+    <h2 class="end-title lose" id="endTitle">Dusk fell</h2>
+    <p class="tag" id="endText">The spires went dark before the garden bloomed.</p>
+    <div class="end-score">
+      <div>Score<b id="endScore">0</b></div>
+      <div>Blooms<b id="endBlooms">0</b></div>
+      <div>Best<b id="endBest">0</b></div>
+    </div>
+    <button id="restartButton">Plant another dusk</button>
+    <p class="sub">or press <kbd>R</kbd></p>
   </div>
 </div>
 
-<script src="vendor/three.min.js"></script>
-<script type="module" src="src/main.js"></script>
+<script src="./vendor/three.min.js"></script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

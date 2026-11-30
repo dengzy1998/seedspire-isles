@@ -1,14 +1,10 @@
-// Local dev server: node serve.ts serves game/ at http://localhost:8080 so the island can be
-// played in a desktop browser. Static files only, no dependencies, nothing outside game/.
-
+// Serve game/ locally: `node serve.ts`, then open http://localhost:8080 (or ?shot=start&seed=7).
 import { createServer } from 'node:http';
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { extname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createReadStream, statSync } from 'node:fs';
+import { extname, join, normalize, resolve } from 'node:path';
 
-const ROOT = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const PORT = Number(process.env.PORT ?? 8080);
+const root = resolve(import.meta.dirname, 'game');
+const port = Number(process.env.PORT ?? 8080);
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -18,37 +14,33 @@ const TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
-  '.wasm': 'application/wasm',
 };
 
-const server = createServer(async (request, response) => {
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  let pathname = decodeURIComponent(url.pathname);
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const file = normalize(join(root, pathname));
+  if (!file.startsWith(root)) {
+    res.writeHead(403).end('Forbidden');
+    return;
+  }
   try {
-    const url = new URL(request.url ?? '/', 'http://localhost');
-    let rel = decodeURIComponent(url.pathname);
-    if (rel.endsWith('/')) rel += 'index.html';
-    const file = resolve(join(ROOT, rel));
-    if (file !== ROOT && !file.startsWith(ROOT + sep)) {
-      response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
-      response.end('forbidden');
-      return;
-    }
-    const info = await stat(file);
+    const info = statSync(file);
     if (!info.isFile()) throw new Error('not a file');
-    response.writeHead(200, {
-      'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'content-length': String(info.size),
-      'cache-control': 'no-store',
+    res.writeHead(200, {
+      'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'Content-Length': info.size,
+      'Cache-Control': 'no-store',
     });
-    createReadStream(file).pipe(response);
+    createReadStream(file).pipe(res);
   } catch {
-    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-    response.end('not found');
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`Seedspire is growing at http://localhost:${PORT}/`);
+server.listen(port, () => {
+  console.log(`Seedspire is growing at http://localhost:${port}`);
 });
