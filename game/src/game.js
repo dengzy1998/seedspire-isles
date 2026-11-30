@@ -159,6 +159,9 @@ export function createGame(world, random, hooks = {}) {
   }
 
   function placeCell(x, y, z, id) {
+    // world.get() reports AIR outside the grid, which would let a placement at the rim's outer face
+    // spend inventory on nothing. Refuse anything off the grid outright.
+    if (x < 0 || y < 0 || z < 0 || x >= world.sizeX || y >= world.sizeY || z >= world.sizeZ) return false;
     if (world.get(x, y, z) !== AIR) return false;
     if (player.overlapsCell(x, y, z)) return false;
     if (id === SEED) {

@@ -82,13 +82,13 @@ export function createPlayer(world) {
     return false;
   }
 
-  /** Walk, hopping one block up when a low step blocks the way. */
-  function walk(stepX, stepZ) {
+  /** Walk, hopping one block up when a low step blocks the way (only from solid ground). */
+  function walk(stepX, stepZ, grounded) {
     const startX = body.x;
     const startZ = body.z;
     const blockedX = moveAxis('x', stepX);
     const blockedZ = moveAxis('z', stepZ);
-    if (!(blockedX || blockedZ) || !body.onGround) return;
+    if (!(blockedX || blockedZ) || !grounded) return;
 
     const restingX = body.x;
     const restingZ = body.z;
@@ -101,9 +101,11 @@ export function createPlayer(world) {
     body.z = startZ;
     body.vx = 0;
     body.vz = 0;
-    moveAxis('x', stepX);
-    moveAxis('z', stepZ);
-    if (collides()) {
+    const stillX = moveAxis('x', stepX);
+    const stillZ = moveAxis('z', stepZ);
+    // If the step was taller than one block the retry is blocked again: put the body back down so it
+    // rests against the wall instead of hovering and bouncing.
+    if (stillX || stillZ || collides()) {
       body.x = restingX;
       body.z = restingZ;
       body.y -= 1.04;
@@ -126,8 +128,11 @@ export function createPlayer(world) {
       body.onGround = false;
     }
     body.vy = Math.max(-PLAYER.terminal, body.vy - PLAYER.gravity * dt);
+    // Remember whether we were standing on something before clearing the flag: walk() needs it
+    // to decide whether a blocked step is a hoppable one.
+    const grounded = body.onGround;
     body.onGround = false;
-    walk(body.vx * dt, body.vz * dt);
+    walk(body.vx * dt, body.vz * dt, grounded);
     moveAxis('y', body.vy * dt);
   }
 
