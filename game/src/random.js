@@ -1,41 +1,57 @@
-// Randomness the world can trust: one seeded generator for generation, a stable hash for colour
-// jitter, and smooth value noise for the island's outline and surface.
+// Deterministic randomness: the island, the glisten chance and the shots all draw from seeds,
+// so a seed names the same island every time it is asked for.
 
-/** A mulberry32 generator: the same seed always rebuilds the same island. */
-export function createRandom(seed) {
-  let state = seed >>> 0;
-  return function next() {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+/** A small fast PRNG (mulberry32) returned as a little toolkit. */
+export function makeRng(seed) {
+  let state = (seed >>> 0) || 0x9e3779b9;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-/** A stable 0 to 1 value for a block position, so its tint never flickers between rebuilds. */
-export function hash3(x, y, z) {
-  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 2246822519);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-/** Smooth 2D value noise in 0 to 1, built on a wrapped lattice of seeded values. */
-export function createNoise2D(random, period = 64) {
-  const lattice = new Float32Array(period * period);
-  for (let i = 0; i < lattice.length; i += 1) lattice[i] = random();
-  const wrap = (value) => ((value % period) + period) % period;
-  const at = (x, y) => lattice[wrap(y) * period + wrap(x)];
-  return function noise(x, y) {
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const fx = x - x0;
-    const fy = y - y0;
-    const sx = fx * fx * (3 - 2 * fx);
-    const sy = fy * fy * (3 - 2 * fy);
-    const a = at(x0, y0);
-    const b = at(x0 + 1, y0);
-    const c = at(x0, y0 + 1);
-    const d = at(x0 + 1, y0 + 1);
-    return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+  return {
+    next,
+    range: (min, max) => min + next() * (max - min),
+    int: (max) => Math.floor(next() * max),
+    chance: (p) => next() < p,
+    pick: (list) => list[Math.floor(next() * list.length)],
+    /** A whole number in [min, max], both ends included. */
+    between: (min, max) => min + Math.floor(next() * (max - min + 1)),
   };
+}
+
+/** A stable hash of two lattice coordinates into [0, 1). */
+export function hash2(x, z, seed = 0) {
+  let h = Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(z | 0, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** A stable hash of three lattice coordinates into [0, 1). */
+export function hash3(x, y, z, seed = 0) {
+  return hash2(x + Math.imul(y | 0, 0x1b873593), z - Math.imul(y | 0, 0x3c6ef372), seed);
+}
+
+const smooth = (t) => t * t * (3 - 2 * t);
+
+/** Smooth value noise over the x/z plane, in [0, 1]. */
+export function noise2(x, z, seed = 0) {
+  const xi = Math.floor(x);
+  const zi = Math.floor(z);
+  const tx = smooth(x - xi);
+  const tz = smooth(z - zi);
+  const a = hash2(xi, zi, seed);
+  const b = hash2(xi + 1, zi, seed);
+  const c = hash2(xi, zi + 1, seed);
+  const d = hash2(xi + 1, zi + 1, seed);
+  return (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
+}
+
+/** Two octaves of value noise, in [0, 1], for a less regular silhouette. */
+export function fbm2(x, z, seed = 0) {
+  return noise2(x, z, seed) * 0.66 + noise2(x * 2.07 + 5.2, z * 2.07 - 3.1, seed + 17) * 0.34;
 }

@@ -1,156 +1,181 @@
-// The block grid: generation of the floating island from a seed (weathered rim, mossy top, loam
-// crust, slate core, a scatter of glisten seams and one broken ring of standing stones), reading
-// and writing cells, and the ray the player aims with.
-import { AIR, BLOCKS, GLISTEN, LOAM, MOSS, SLATE, WORLD } from './config.js';
-import { createNoise2D } from './random.js';
+// The floating island: a dense voxel grid, its generation from a seed, and the bounds the
+// player may build inside. Everything the game modifies goes through this module.
 
-export function createWorld(random) {
-  const { sizeX, sizeY, sizeZ } = WORLD;
-  const cells = new Uint8Array(sizeX * sizeY * sizeZ);
+import { BLOCKS, WORLD, ISLAND } from './config.js';
+import { makeRng, fbm2, noise2, hash3 } from './random.js';
 
-  const index = (x, y, z) => (y * sizeZ + z) * sizeX + x;
-  const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < sizeX && y < sizeY && z < sizeZ;
-  const get = (x, y, z) => (inside(x, y, z) ? cells[index(x, y, z)] : AIR);
-  const set = (x, y, z, id) => {
-    if (inside(x, y, z)) cells[index(x, y, z)] = id;
-    return id;
-  };
-  const solid = (x, y, z) => BLOCKS[get(x, y, z)].solid;
+export class World {
+  constructor(seed = 7) {
+    this.seed = seed | 0;
+    this.sizeX = WORLD.sizeX;
+    this.sizeY = WORLD.sizeY;
+    this.sizeZ = WORLD.sizeZ;
+    this.groundY = WORLD.groundY;
+    this.cells = new Uint8Array(this.sizeX * this.sizeY * this.sizeZ);
+    this.version = 0;
+    this.generate();
+  }
 
-  /** The highest solid block in a column, or -1 where the island has already fallen away. */
-  function topAt(x, z) {
-    for (let y = sizeY - 1; y >= 0; y -= 1) if (solid(x, y, z)) return y;
+  index(x, y, z) {
+    return x + this.sizeX * (z + this.sizeZ * y);
+  }
+
+  inBounds(x, y, z) {
+    return (
+      x >= 0 && x < this.sizeX &&
+      y >= 0 && y < this.sizeY &&
+      z >= 0 && z < this.sizeZ
+    );
+  }
+
+  get(x, y, z) {
+    if (!this.inBounds(x, y, z)) return BLOCKS.AIR;
+    return this.cells[this.index(x, y, z)];
+  }
+
+  isSolid(x, y, z) {
+    return this.get(x, y, z) !== BLOCKS.AIR;
+  }
+
+  set(x, y, z, id) {
+    if (!this.inBounds(x, y, z)) return false;
+    const at = this.index(x, y, z);
+    if (this.cells[at] === id) return true;
+    this.cells[at] = id;
+    this.version++;
+    return true;
+  }
+
+  /** Highest solid cell in a column, or -1 for empty sky. */
+  columnTop(x, z) {
+    for (let y = this.sizeY - 1; y >= 0; y--) {
+      if (this.isSolid(x, y, z)) return y;
+    }
     return -1;
   }
 
-  /** A broken ring of standing stones, the island's one landmark. */
-  function raiseRuin(centerX, centerZ) {
-    const base = topAt(centerX, centerZ);
-    if (base < 0) return;
-    for (let dx = -2; dx <= 2; dx += 1) {
-      for (let dz = -2; dz <= 2; dz += 1) {
-        const rim = Math.abs(dx) === 2 || Math.abs(dz) === 2;
-        if (!rim) {
-          set(centerX + dx, base, centerZ + dz, MOSS);
-          continue;
+  /** The island's footprint and airspace: where a placed block or seed may land. */
+  canBuildAt(x, y, z) {
+    if (!this.inBounds(x, y, z)) return false;
+    if (y < ISLAND.buildFloor || y > this.groundY + ISLAND.buildCeiling) return false;
+    const dx = x - ISLAND.centerX;
+    const dz = z - ISLAND.centerZ;
+    return Math.hypot(dx, dz) <= ISLAND.buildRadius;
+  }
+
+  /** A safe standing spot near the island's middle, looking toward the tallest mound. */
+  spawnPoint() {
+    const cx = ISLAND.centerX;
+    const cz = ISLAND.centerZ;
+    const spots = [
+      [cx - 3, cz + 7],
+      [cx + 4, cz + 6],
+      [cx, cz + 8],
+      [cx - 6, cz + 4],
+    ];
+    for (const [x, z] of spots) {
+      const top = this.columnTop(x, z);
+      if (top >= 0) return { x: x + 0.5, y: top + 1, z: z + 0.5 };
+    }
+    return { x: cx + 0.5, y: this.groundY + 2, z: cz + 0.5 };
+  }
+
+  generate() {
+    const rng = makeRng((this.seed * 2654435761) ^ 0x5f356495);
+    const { sizeX, sizeZ } = this;
+    const cx = ISLAND.centerX;
+    const cz = ISLAND.centerZ;
+    const R = ISLAND.radius;
+
+    // A few raised mounds give the island a skyline worth climbing.
+    const mounds = [];
+    for (let i = 0; i < 3; i++) {
+      const angle = rng.range(0, Math.PI * 2);
+      const dist = rng.range(1.5, R * 0.5);
+      mounds.push({
+        x: cx + Math.cos(angle) * dist,
+        z: cz + Math.sin(angle) * dist,
+        r: rng.range(4.2, 7.5),
+        h: rng.range(2.4, 4.6),
+      });
+    }
+
+    const tops = new Int16Array(sizeX * sizeZ).fill(-1);
+    for (let z = 0; z < sizeZ; z++) {
+      for (let x = 0; x < sizeX; x++) {
+        const dx = x + 0.5 - cx;
+        const dz = z + 0.5 - cz;
+        const dist = Math.hypot(dx, dz);
+        const wobble = 1 + (fbm2(x * 0.11, z * 0.11, this.seed) - 0.5) * 0.42;
+        const d = dist / (R * wobble);
+        if (d > 1) continue;
+
+        let top = this.groundY + Math.round((fbm2(x * 0.075, z * 0.075, this.seed + 3) - 0.5) * 5);
+        top -= Math.round(Math.max(0, d - 0.78) * 7);
+        for (const m of mounds) {
+          const md = Math.hypot(x + 0.5 - m.x, z + 0.5 - m.z) / m.r;
+          if (md < 1) top += Math.round(m.h * Math.pow(1 - md, 1.6));
         }
-        if ((dx + dz + 8) % 3 === 1) continue;
-        const height = Math.abs(dx) === 2 && Math.abs(dz) === 2 ? 3 : 2;
-        for (let k = 1; k <= height; k += 1) set(centerX + dx, base + k, centerZ + dz, k === height ? MOSS : SLATE);
+        if (top < 4 || top > this.sizeY - 6) continue;
+        tops[z * sizeX + x] = top;
       }
     }
-  }
 
-  /** Rebuild the whole island from the generator's seed. */
-  function generate() {
-    cells.fill(AIR);
-    const noise = createNoise2D(random);
-    const centerX = sizeX / 2;
-    const centerZ = sizeZ / 2;
-
-    for (let x = 0; x < sizeX; x += 1) {
-      for (let z = 0; z < sizeZ; z += 1) {
-        const dx = x + 0.5 - centerX;
-        const dz = z + 0.5 - centerZ;
-        const distance = Math.hypot(dx, dz);
-        const wobble = (noise(x * 0.09, z * 0.09) - 0.5) * 7 + (noise(x * 0.21, z * 0.21) - 0.5) * 2.6;
-        const rim = WORLD.radius + wobble;
-        if (distance > rim) continue;
-
-        const fall = Math.max(0, 1 - distance / rim);
-        const lift = Math.round(fall * 2 + (noise(x * 0.13 + 11, z * 0.13 + 7) - 0.5) * 4);
-        const top = WORLD.top + lift;
-        const depth = 2 + Math.round(Math.pow(fall, 1.5) * 13 + (noise(x * 0.3, z * 0.3) - 0.5) * 2);
-
-        for (let y = top; y >= top - depth && y > 0; y -= 1) {
-          const tier = top - y;
-          set(x, y, z, tier === 0 ? MOSS : tier <= 2 ? LOAM : SLATE);
+    // Fill each column, tapering its underside so the island looks torn from the ground.
+    for (let z = 0; z < sizeZ; z++) {
+      for (let x = 0; x < sizeX; x++) {
+        const top = tops[z * sizeX + x];
+        if (top < 0) continue;
+        const dx = x + 0.5 - cx;
+        const dz = z + 0.5 - cz;
+        const d = Math.min(1, Math.hypot(dx, dz) / R);
+        const ragged = noise2(x * 0.21, z * 0.21, this.seed + 41);
+        const thickness = 4 + Math.round((1 - d) * 6 + ragged * 3);
+        for (let y = top; y >= top - thickness; y--) {
+          if (y < 1) break;
+          let id;
+          if (y === top) id = BLOCKS.LOAM;
+          else if (y >= top - 2) id = BLOCKS.STONE;
+          else id = BLOCKS.DEEP;
+          // Emberstone veins catch the dusk light in the rock.
+          if (id !== BLOCKS.LOAM && hash3(x, y, z, this.seed) < 0.022) id = BLOCKS.EMBER;
+          this.cells[this.index(x, y, z)] = id;
         }
       }
     }
 
-    // Glisten seams: small pockets of bright ore buried in the slate, worth digging for.
-    for (let seam = 0; seam < 16; seam += 1) {
-      const angle = random() * Math.PI * 2;
-      const distance = Math.sqrt(random()) * (WORLD.radius - 5);
-      const seamX = Math.round(centerX + Math.cos(angle) * distance);
-      const seamZ = Math.round(centerZ + Math.sin(angle) * distance);
-      const surface = topAt(seamX, seamZ);
-      if (surface < 0) continue;
-      const seamY = surface - 4 - Math.floor(random() * 6);
-      for (let shard = 0; shard < 4; shard += 1) {
-        const x = seamX + Math.round((random() - 0.5) * 2);
-        const y = seamY + Math.round((random() - 0.5) * 2);
-        const z = seamZ + Math.round((random() - 0.5) * 2);
-        if (get(x, y, z) === SLATE) set(x, y, z, GLISTEN);
+    // Hanging strands under the rim, like roots torn loose.
+    for (let i = 0; i < 26; i++) {
+      const angle = rng.range(0, Math.PI * 2);
+      const dist = rng.range(R * 0.55, R * 0.95);
+      const x = Math.round(cx + Math.cos(angle) * dist);
+      const z = Math.round(cz + Math.sin(angle) * dist);
+      const base = this.columnTop(x, z);
+      if (base < 0) continue;
+      const length = rng.between(1, 3);
+      for (let k = 1; k <= length; k++) {
+        if (base - k > 0) this.cells[this.index(x, base - k, z)] = BLOCKS.DEEP;
       }
     }
 
-    // A few surface boulders give the eye something to read across the moss.
-    for (let boulder = 0; boulder < 7; boulder += 1) {
-      const angle = random() * Math.PI * 2;
-      const distance = 4 + random() * (WORLD.radius - 8);
-      const rockX = Math.round(centerX + Math.cos(angle) * distance);
-      const rockZ = Math.round(centerZ + Math.sin(angle) * distance);
-      const surface = topAt(rockX, rockZ);
-      if (surface < 0) continue;
-      set(rockX, surface + 1, rockZ, SLATE);
-      if (random() > 0.4) set(rockX + 1, surface + 1, rockZ, SLATE);
-    }
-
-    raiseRuin(Math.round(centerX + 8), Math.round(centerZ - 4));
+    this.dropBoulders(rng);
+    this.version++;
   }
 
-  /**
-   * The first solid block a ray meets, with the normal of the face it entered through
-   * (Amanatides and Woo's grid walk). Null when the ray finds nothing within reach.
-   */
-  function pick(origin, direction, maxDistance) {
-    let x = Math.floor(origin.x);
-    let y = Math.floor(origin.y);
-    let z = Math.floor(origin.z);
-    const stepX = direction.x > 0 ? 1 : -1;
-    const stepY = direction.y > 0 ? 1 : -1;
-    const stepZ = direction.z > 0 ? 1 : -1;
-    const deltaX = direction.x === 0 ? Infinity : Math.abs(1 / direction.x);
-    const deltaY = direction.y === 0 ? Infinity : Math.abs(1 / direction.y);
-    const deltaZ = direction.z === 0 ? Infinity : Math.abs(1 / direction.z);
-    let maxX = direction.x === 0 ? Infinity : (direction.x > 0 ? x + 1 - origin.x : origin.x - x) / Math.abs(direction.x);
-    let maxY = direction.y === 0 ? Infinity : (direction.y > 0 ? y + 1 - origin.y : origin.y - y) / Math.abs(direction.y);
-    let maxZ = direction.z === 0 ? Infinity : (direction.z > 0 ? z + 1 - origin.z : origin.z - z) / Math.abs(direction.z);
-    let normalX = 0;
-    let normalY = 0;
-    let normalZ = 0;
-    let distance = 0;
-
-    for (let step = 0; step < 256; step += 1) {
-      if (solid(x, y, z)) return { x, y, z, normalX, normalY, normalZ, distance };
-      if (maxX < maxY && maxX < maxZ) {
-        x += stepX;
-        distance = maxX;
-        maxX += deltaX;
-        normalX = -stepX;
-        normalY = 0;
-        normalZ = 0;
-      } else if (maxY < maxZ) {
-        y += stepY;
-        distance = maxY;
-        maxY += deltaY;
-        normalX = 0;
-        normalY = -stepY;
-        normalZ = 0;
-      } else {
-        z += stepZ;
-        distance = maxZ;
-        maxZ += deltaZ;
-        normalX = 0;
-        normalY = 0;
-        normalZ = -stepZ;
+  /** A handful of small boulders on the surface, each a reason to walk over and look. */
+  dropBoulders(rng) {
+    for (let i = 0; i < 7; i++) {
+      const angle = rng.range(0, Math.PI * 2);
+      const dist = rng.range(3, ISLAND.radius * 0.85);
+      const x = Math.round(ISLAND.centerX + Math.cos(angle) * dist);
+      const z = Math.round(ISLAND.centerZ + Math.sin(angle) * dist);
+      const top = this.columnTop(x, z);
+      if (top < 0) continue;
+      const h = rng.between(1, 2);
+      for (let k = 0; k < h; k++) {
+        const id = k === h - 1 && rng.chance(0.35) ? BLOCKS.EMBER : BLOCKS.STONE;
+        this.set(x, top + 1 + k, z, id);
       }
-      if (distance > maxDistance) return null;
     }
-    return null;
   }
-
-  return { sizeX, sizeY, sizeZ, cells, generate, get, set, solid, topAt, pick };
 }

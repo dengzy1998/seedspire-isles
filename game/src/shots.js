@@ -1,139 +1,147 @@
-// The scenes behind ?shot=start|play|build|end. Each one resets the island from the seed and then
-// uses the real rules — planting, growing, mining, placing — so a screenshot always shows the game
-// exactly as it plays.
-import { GLISTEN, LOAM, MOSS, SLATE, STEP } from './config.js';
-import { MODE_TITLE } from './game.js';
+// Screenshot scenes: ?shot=start|play|build|end&seed=7 stages the game for a real render.
+// Each scene runs the game's own systems, then main.js sets window.__shotReady after a few frames.
 
-const IDLE = { forward: 0, strafe: 0, jump: false, sprint: false, mine: false, place: false, slot: -1 };
+import { ISLAND, WORLD, BLOCKS } from './config.js';
 
-/** Plant a seed on the ground at this column; the base y of the spire, or -1. */
-function plantSpire(game, x, z) {
-  const base = game.world.topAt(x, z) + 1;
-  if (base <= 0) return -1;
-  if (!game.plantForShot(x, base, z)) return -1;
-  return base;
+function topOf(game, x, z) {
+  return game.world.columnTop(Math.round(x), Math.round(z));
 }
 
-function stand(game, x, z) {
-  const ground = game.world.topAt(x, z);
-  if (ground < 0) return;
-  game.player.teleport(x + 0.5, ground + 1.05, z + 0.5);
+function plantAt(game, x, z, age, glisten) {
+  const bx = Math.round(x);
+  const bz = Math.round(z);
+  const top = game.world.columnTop(bx, bz);
+  if (top < 0) return null;
+  if (game.world.isSolid(bx, top + 1, bz)) return null;
+  const spire = game.debugPlant(bx, top + 1, bz, age, glisten);
+  if (spire) game.spires.update(0);
+  return spire;
 }
 
-function settle(game, frames = 24) {
-  for (let i = 0; i < frames; i += 1) game.step(STEP, IDLE);
+/** A garden of spires at every stage, so the twist reads at a glance. */
+function plantGarden(game) {
+  const cx = ISLAND.centerX;
+  const cz = ISLAND.centerZ;
+  const rows = [
+    { z: cz + 5, ages: [7.4, 7.0, 6.6, 7.6], glisten: [false, true, false, false] },
+    { z: cz + 2, ages: [4.6, 4.2, 3.8], glisten: [false, false, false] },
+    { z: cz - 1, ages: [2.2, 1.6], glisten: [false, false] },
+  ];
+  for (const row of rows) {
+    row.ages.forEach((age, i) => {
+      const x = cx - 5 + i * 3 - Math.floor(row.ages.length / 2);
+      plantAt(game, x, row.z, age, row.glisten[i]);
+    });
+  }
 }
 
-/** The title's island: blooming spires near the cover's near side, plus a small watchtower. */
-function stageTitle(game) {
-  for (const [x, z] of [[37, 36], [40, 34], [35, 38], [42, 37], [38, 40]]) plantSpire(game, x, z);
-  game.growForShot(6.2);
-  const towerBase = game.world.topAt(44, 34);
-  for (let k = 1; k <= 4; k += 1) game.placeForShot(44, towerBase + k, 34, k % 2 === 1 ? SLATE : LOAM);
-  game.run.mode = MODE_TITLE;
+function setHud(game, values) {
+  game.timeLeft = values.timeLeft;
+  game.score = values.score;
+  game.blooms = values.blooms;
+  game.seeds = values.seeds;
+  game.blocks = values.blocks;
+  if (values.mode) game.mode = values.mode;
+  game.lastTickSecond = Math.ceil(game.timeLeft);
+  game.updateHud();
 }
 
-/** Play: looking down the island's back at a field of spires, two blooms already picked. */
+function stageStart(game) {
+  game.state = 'title';
+  game.hud.showTitle(game.seed);
+  game.renderer.setDusk(0);
+  game.titleAngle = 1.02;
+  const cx = ISLAND.centerX;
+  const cz = ISLAND.centerZ;
+  // A ring of mature spires makes the title's backdrop the game's own twist.
+  const ring = [
+    [-7, 6], [-3, 9], [1, 8], [5, 6], [8, 2],
+    [7, -2], [3, -4], [-1, -3], [-6, 0], [-9, 3],
+  ];
+  ring.forEach(([dx, dz], i) => {
+    plantAt(game, cx + dx, cz + dz, 6.4 + (i % 4) * 0.5, i === 3);
+  });
+  game.frameTitleCamera();
+}
+
 function stagePlay(game) {
-  const world = game.world;
-  stand(game, 32, 36);
-  game.faceToward(32, 24);
-  game.setLook(game.getYaw(), -0.08);
-
-  const spires = [];
-  for (const [x, z] of [[29, 30], [35, 31], [31, 28], [37, 33], [34, 27], [28, 28]]) {
-    const base = plantSpire(game, x, z);
-    if (base > 0) spires.push({ x, base, z });
-  }
-  game.growForShot(6.2);
-
-  // Two sunblooms are already harvested; the rest stand in the field.
-  for (const spire of spires.slice(0, 2)) game.digForShot(spire.x, spire.base + 2, spire.z);
-
-  // Two young spires still climbing, so the growth the twist promises is legible at a glance.
-  plantSpire(game, 28, 34);
-  plantSpire(game, 36, 28);
-  game.growForShot(1.9);
-
-  // A loam-and-slate wall the player raised, and a dug pit that opens onto a glisten seam.
-  const wallBase = world.topAt(25, 33) + 1;
-  for (let k = 0; k < 3; k += 1) game.placeForShot(25, wallBase + k, 33, LOAM);
-  game.placeForShot(26, wallBase, 33, SLATE);
-
-  const pitTop = world.topAt(39, 32);
-  game.digForShot(39, pitTop, 32);
-  game.digForShot(39, pitTop - 1, 32);
-  game.placeForShot(39, pitTop - 1, 32, GLISTEN);
-
-  settle(game);
-  return spires;
+  game.beginSilent();
+  plantGarden(game);
+  const cx = ISLAND.centerX;
+  const cz = ISLAND.centerZ;
+  const top = topOf(game, cx + 2, cz + 10);
+  game.placePlayerAt(cx + 2.5, top + 1.02, cz + 10.5, 0, -0.14);
+  // A dug-out block and a couple placed, so mining and building both show.
+  const digTop = topOf(game, cx - 6, cz + 8);
+  if (digTop > 0) game.world.set(cx - 6, digTop, cz + 8, BLOCKS.AIR);
+  setHud(game, { timeLeft: 131, score: 40, blooms: 4, seeds: 3, blocks: 9, mode: 'plant' });
 }
 
-/** Build: a flowering gate and a loam jetty reaching out over the rim's void. */
 function stageBuild(game) {
-  const world = game.world;
-  const gateX = 32;
-  const gateZ = 12;
-  const base = world.topAt(gateX, gateZ);
-
-  for (const side of [-2, 2]) {
-    for (let k = 1; k <= 2; k += 1) game.placeForShot(gateX + side, base + k, gateZ, SLATE);
-    game.placeForShot(gateX + side, base + 3, gateZ, LOAM);
-    game.placeForShot(gateX + side, base + 4, gateZ, MOSS);
-    game.plantForShot(gateX + side, base + 5, gateZ);
+  game.beginSilent();
+  const cx = ISLAND.centerX;
+  const cz = ISLAND.centerZ;
+  const x0 = cx - 3;
+  const x1 = cx + 4;
+  const z0 = cz - 7;
+  const z1 = cz - 1;
+  let plazaTop = 0;
+  for (let x = x0; x <= x1; x++) {
+    for (let z = z0; z <= z1; z++) plazaTop = Math.max(plazaTop, topOf(game, x, z));
   }
-  for (let dx = -1; dx <= 1; dx += 1) game.placeForShot(gateX + dx, base + 3, gateZ, LOAM);
-
-  // The jetty walks out past the ground and hangs over the sky, a bloom at its tip.
-  for (const [dx, z] of [[0, 11], [0, 10], [0, 9], [1, 9]]) {
-    const y = world.topAt(gateX + dx, z) + 1;
-    game.placeForShot(gateX + dx, y, z, LOAM);
-    game.plantForShot(gateX + dx, y + 1, z);
+  plazaTop += 1;
+  for (let x = x0; x <= x1; x++) {
+    for (let z = z0; z <= z1; z++) {
+      const base = topOf(game, x, z);
+      for (let y = base + 1; y <= plazaTop; y++) game.world.set(x, y, z, BLOCKS.STONE);
+      game.world.set(x, plazaTop, z, BLOCKS.LOAM);
+    }
   }
+  // Two pillars and a lintel make a silhouette worth building.
+  for (let y = plazaTop + 1; y <= plazaTop + 3; y++) {
+    game.world.set(x0 + 1, y, z0 + 1, BLOCKS.STONE);
+    game.world.set(x1 - 1, y, z0 + 1, BLOCKS.STONE);
+  }
+  for (let x = x0 + 1; x <= x1 - 1; x++) game.world.set(x, plazaTop + 4, z0 + 1, BLOCKS.STONE);
+  game.world.set(x0 + 1, plazaTop + 4, z0 + 1, BLOCKS.EMBER);
+  game.world.set(x1 - 1, plazaTop + 4, z0 + 1, BLOCKS.EMBER);
 
-  plantSpire(game, gateX - 5, gateZ + 6);
-  plantSpire(game, gateX + 5, gateZ + 5);
+  game.debugPlant(cx - 1, plazaTop + 1, cz - 3, 7.2);
+  game.debugPlant(cx + 2, plazaTop + 1, cz - 2, 6.8, true);
+  game.debugPlant(cx - 1, plazaTop + 1, cz - 5, 4.4);
+  game.spires.update(0);
 
-  // A cairn with one block knocked out, so the shot shows both placing and breaking.
-  const cairnX = gateX + 6;
-  const cairnZ = gateZ + 9;
-  const cairnBase = world.topAt(cairnX, cairnZ) + 1;
-  game.placeForShot(cairnX, cairnBase, cairnZ, SLATE);
-  game.placeForShot(cairnX, cairnBase + 1, cairnZ, SLATE);
-  game.placeForShot(cairnX + 1, cairnBase, cairnZ, SLATE);
-  game.digForShot(cairnX + 1, cairnBase, cairnZ);
-  game.growForShot(6.2);
-
-  stand(game, gateX, gateZ + 13);
-  game.faceToward(gateX, gateZ);
-  game.setLook(game.getYaw(), -0.03);
-  settle(game);
+  const standZ = cz + 11;
+  const standTop = topOf(game, cx + 1, standZ);
+  game.placePlayerAt(cx + 1.5, standTop + 1.02, standZ + 0.5, 0, 0.02);
+  setHud(game, { timeLeft: 102, score: 90, blooms: 9, seeds: 2, blocks: 7, mode: 'build' });
 }
 
-/** End: harvest the field, set the sun down and let dusk take the run. */
-function stageDusk(game, spires) {
-  stand(game, 32, 36);
-  game.faceToward(32, 22);
-  game.setLook(game.getYaw(), 0);
-  for (const spire of spires) game.digForShot(spire.x, spire.base + 2, spire.z);
-  game.run.dusk = 1.2;
-  for (let i = 0; i < 90; i += 1) game.step(STEP, IDLE);
+function stageEnd(game) {
+  game.beginSilent();
+  const cx = ISLAND.centerX;
+  const cz = ISLAND.centerZ;
+  plantAt(game, cx + 12, cz + 11, 7.6);
+  plantAt(game, cx + 14, cz + 15, 7.2, true);
+  plantAt(game, cx + 10, cz + 7, 5.4);
+  setHud(game, { timeLeft: 0, score: 120, blooms: 12, seeds: 0, blocks: 3 });
+  const rimTop = topOf(game, cx + 8, cz + 12);
+  const eye = { x: cx + 6.5, y: rimTop + 3.2, z: cz + 12.5 };
+  const target = { x: cx + 30, y: WORLD.groundY - 4, z: cz + 3 };
+  const yawPitch = game.renderer.lookFrom(eye, target);
+  game.end(false, 'dusk');
+  game.renderer.setDusk(1);
+  game.renderer.setTarget(null);
+  game.renderer.setCamera(eye, yawPitch.yaw, yawPitch.pitch);
 }
 
-export function stageShot(name, game) {
-  game.reset();
-  if (name === 'start') {
-    stageTitle(game);
-    return;
-  }
-  game.start();
-  if (name === 'build') {
-    stageBuild(game);
-  } else if (name === 'end') {
-    const spires = stagePlay(game);
-    stageDusk(game, spires);
-  } else {
-    stagePlay(game);
-  }
-  if (name !== 'end') game.run.message = '';
+/** Stage one scene by name. Unknown names leave the title screen in place. */
+export function stageShot(game, shot) {
+  if (shot === 'start') stageStart(game);
+  else if (shot === 'play') stagePlay(game);
+  else if (shot === 'build') stageBuild(game);
+  else if (shot === 'end') stageEnd(game);
+  return shot;
 }
+
+export const SHOT_NAMES = ['start', 'play', 'build', 'end'];

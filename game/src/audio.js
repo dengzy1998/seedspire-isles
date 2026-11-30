@@ -1,100 +1,193 @@
-// Every sound is synthesised with WebAudio; the game ships no audio files. A quiet master gain and
-// short envelopes keep mining, planting and blooming distinct without ever drowning the dusk.
-export function createAudio() {
-  let context = null;
-  let master = null;
+// Every sound Seedspire makes is synthesised here with WebAudio: no audio files ship,
+// and the audio context only opens on the first real click, as browsers require.
 
-  function ensure() {
-    if (!context) {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) return null;
-      context = new AudioContextClass();
-      master = context.createGain();
-      master.gain.value = 0.42;
-      master.connect(context.destination);
+export class Audio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.ambient = null;
+    this.noiseBuffer = null;
+    this.muted = false;
+  }
+
+  unlock() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
     }
-    if (context.state === 'suspended') context.resume();
-    return context;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    try {
+      this.ctx = new Ctx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.5;
+      this.master.connect(this.ctx.destination);
+    } catch {
+      this.ctx = null;
+    }
   }
 
-  function tone(start, { from, to = from, duration, type = 'sine', level = 0.2 }) {
-    const when = context.currentTime + start;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = type;
-    oscillator.frequency.setValueAtTime(from, when);
-    if (to !== from) oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, to), when + duration);
-    gain.gain.setValueAtTime(0.0001, when);
-    gain.gain.exponentialRampToValueAtTime(level, when + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-    oscillator.connect(gain).connect(master);
-    oscillator.start(when);
-    oscillator.stop(when + duration + 0.05);
+  ready() {
+    return Boolean(this.ctx && this.master && !this.muted);
   }
 
-  function noiseBurst(start, { duration, level, frequency, q = 1 }) {
-    const when = context.currentTime + start;
-    const length = Math.max(1, Math.floor(context.sampleRate * duration));
-    const buffer = context.createBuffer(1, length, context.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    const filter = context.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = frequency;
-    filter.Q.value = q;
-    const gain = context.createGain();
-    gain.gain.value = level;
-    source.connect(filter).connect(gain).connect(master);
-    source.start(when);
+  tone(freq, dur, opts = {}) {
+    if (!this.ready()) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + (opts.delay || 0);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = opts.type || 'sine';
+    osc.frequency.setValueAtTime(Math.max(20, freq), t0);
+    if (opts.slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.slide), t0 + dur);
+    const peak = Math.max(0.0002, opts.gain === undefined ? 0.12 : opts.gain);
+    const attack = opts.attack === undefined ? 0.008 : opts.attack;
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
   }
 
-  const voices = {
-    mine() {
-      noiseBurst(0, { duration: 0.14, level: 0.35, frequency: 420, q: 0.7 });
-      tone(0, { from: 150, to: 70, duration: 0.1, type: 'square', level: 0.05 });
-    },
-    place() {
-      tone(0, { from: 300, to: 180, duration: 0.09, type: 'triangle', level: 0.12 });
-      noiseBurst(0, { duration: 0.05, level: 0.12, frequency: 900, q: 1.4 });
-    },
-    plant() {
-      tone(0, { from: 480, to: 720, duration: 0.16, level: 0.14 });
-    },
-    grow() {
-      tone(0, { from: 340, to: 520, duration: 0.22, level: 0.05 });
-    },
-    harvest() {
-      tone(0, { from: 620, duration: 0.12, type: 'triangle', level: 0.12 });
-      tone(0.07, { from: 780, duration: 0.12, type: 'triangle', level: 0.11 });
-      tone(0.14, { from: 1040, duration: 0.2, level: 0.1 });
-    },
-    glisten() {
-      tone(0, { from: 1200, to: 1800, duration: 0.18, level: 0.08 });
-      tone(0.1, { from: 1600, to: 2200, duration: 0.22, level: 0.06 });
-    },
-    warn() {
-      tone(0, { from: 220, to: 140, duration: 0.3, type: 'sawtooth', level: 0.05 });
-    },
-    lose() {
-      tone(0, { from: 320, to: 90, duration: 1.1, type: 'triangle', level: 0.16 });
-      tone(0.2, { from: 240, to: 60, duration: 1.2, level: 0.12 });
-    },
-    win() {
-      [523, 659, 784, 1046].forEach((frequency, index) => {
-        tone(index * 0.12, { from: frequency, duration: 0.5, level: 0.11 });
-      });
-    },
-  };
+  noise(dur, opts = {}) {
+    if (!this.ready()) return;
+    if (!this.noiseBuffer) {
+      const ctx = this.ctx;
+      const length = Math.floor(ctx.sampleRate * 0.5);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+      this.noiseBuffer = buffer;
+    }
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + (opts.delay || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(opts.freq || 1200, t0);
+    if (opts.sweep) filter.frequency.exponentialRampToValueAtTime(Math.max(60, opts.sweep), t0 + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, opts.gain || 0.1), t0 + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(t0);
+    src.stop(t0 + dur + 0.03);
+  }
 
-  return {
-    unlock() {
-      ensure();
-    },
-    play(name) {
-      if (!context || context.state === 'suspended' || !voices[name]) return;
-      voices[name]();
-    },
-  };
+  plant() {
+    this.tone(280, 0.14, { type: 'triangle', slide: 170, gain: 0.16 });
+    this.noise(0.1, { freq: 600, gain: 0.07 });
+  }
+
+  grow(stage) {
+    const notes = [523, 659, 784];
+    const freq = notes[Math.min(stage - 1, notes.length - 1)] || 523;
+    this.tone(freq, 0.18, { type: 'sine', gain: 0.05, delay: 0.01 });
+    this.tone(freq * 1.5, 0.12, { type: 'sine', gain: 0.025, delay: 0.04 });
+  }
+
+  harvest(glisten) {
+    const notes = glisten ? [784, 1046, 1318, 1568] : [659, 880, 1046];
+    notes.forEach((freq, i) => {
+      this.tone(freq, 0.22, { type: 'triangle', gain: glisten ? 0.11 : 0.09, delay: i * 0.055 });
+    });
+    this.noise(0.18, { freq: 3200, gain: 0.04 });
+  }
+
+  place() {
+    this.tone(170, 0.09, { type: 'square', gain: 0.07, slide: 120 });
+    this.noise(0.08, { freq: 800, gain: 0.09 });
+  }
+
+  breakBlock() {
+    this.noise(0.16, { freq: 1500, sweep: 300, gain: 0.13 });
+    this.tone(120, 0.1, { type: 'triangle', gain: 0.05 });
+  }
+
+  jump() {
+    this.tone(300, 0.11, { type: 'sine', slide: 520, gain: 0.05 });
+  }
+
+  land() {
+    this.noise(0.07, { freq: 420, gain: 0.07 });
+  }
+
+  deny() {
+    this.tone(150, 0.12, { type: 'square', gain: 0.05 });
+    this.tone(120, 0.12, { type: 'square', gain: 0.04, delay: 0.07 });
+  }
+
+  tick() {
+    this.tone(880, 0.05, { type: 'square', gain: 0.04 });
+  }
+
+  click() {
+    this.tone(720, 0.06, { type: 'sine', gain: 0.05 });
+  }
+
+  win() {
+    [523, 659, 784, 1046].forEach((freq, i) => {
+      this.tone(freq, 0.5, { type: 'triangle', gain: 0.11, delay: i * 0.14 });
+    });
+  }
+
+  lose() {
+    [392, 330, 262].forEach((freq, i) => {
+      this.tone(freq, 0.7, { type: 'sine', gain: 0.09, delay: i * 0.22 });
+    });
+    this.noise(1.2, { freq: 500, sweep: 90, gain: 0.05 });
+  }
+
+  startAmbient() {
+    if (!this.ready() || this.ambient) return;
+    const ctx = this.ctx;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.012;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    const a = ctx.createOscillator();
+    a.type = 'sine';
+    a.frequency.value = 55;
+    const b = ctx.createOscillator();
+    b.type = 'triangle';
+    b.frequency.value = 82.4;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.07;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 0.006;
+    lfo.connect(lfoGain);
+    lfoGain.connect(gain.gain);
+    a.connect(filter);
+    b.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    a.start();
+    b.start();
+    lfo.start();
+    this.ambient = { gain, oscillators: [a, b, lfo] };
+  }
+
+  stopAmbient() {
+    if (!this.ambient) return;
+    const { gain, oscillators } = this.ambient;
+    const now = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+    for (const osc of oscillators) {
+      try {
+        osc.stop(now + 0.85);
+      } catch {
+        // already stopped
+      }
+    }
+    this.ambient = null;
+  }
 }

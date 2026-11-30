@@ -1,60 +1,133 @@
-// Seeds are planted as blocks and grow in real time: each seed climbs two stem blocks, then opens
-// a sunbloom. A spire stops climbing when something solid sits where its next block would go, so a
-// build can shape the flowers it grows.
-import { AIR, BLOOM, GROWTH, SEED, STEM } from './config.js';
+// The twist: planted seeds become living spires. A spire grows through its stages in real time,
+// cell by cell, and stops whenever a solid block stands in the way above it.
 
-export function createSeeds(world, random, hooks = {}) {
-  const plants = [];
+import { BLOCKS, SEEDSPIRE } from './config.js';
 
-  function plant(x, y, z) {
-    plants.push({ x, y, z, age: 0, stage: 0 });
+const cellKey = (x, y, z) => `${x},${y},${z}`;
+
+export class Spires {
+  constructor(world, random = Math.random) {
+    this.world = world;
+    this.random = random;
+    this.list = [];
+    this.cells = new Map();
   }
 
-  /** Stop tracking the spire whose cell (base, stem or bloom) was just removed. */
-  function forget(x, y, z) {
-    for (let i = plants.length - 1; i >= 0; i -= 1) {
-      const spire = plants[i];
-      const grown = Math.max(1, spire.stage);
-      for (let step = 0; step < grown; step += 1) {
-        if (spire.x === x && spire.y + step === y && spire.z === z) {
-          plants.splice(i, 1);
-          return true;
-        }
-      }
+  reset(world, random = this.random) {
+    this.world = world;
+    this.random = random;
+    this.list = [];
+    this.cells.clear();
+  }
+
+  /** Plant a seed in an empty cell whose floor is solid. Returns the spire, or null. */
+  plant(x, y, z) {
+    if (this.world.isSolid(x, y, z)) return null;
+    if (!this.world.isSolid(x, y - 1, z)) return null;
+    const glisten = this.random() < SEEDSPIRE.glistenChance;
+    const spire = { x, y, z, age: 0, stage: 0, glisten, ready: false };
+    this.list.push(spire);
+    this.world.set(x, y, z, BLOCKS.SEED);
+    this.cells.set(cellKey(x, y, z), spire);
+    return spire;
+  }
+
+  /** The cells a spire would occupy at a stage, top cell last. */
+  shape(spire, stage) {
+    const out = [{ x: spire.x, y: spire.y, z: spire.z, id: stage === 0 ? BLOCKS.SEED : BLOCKS.STEM }];
+    if (stage >= 2) out.push({ x: spire.x, y: spire.y + 1, z: spire.z, id: BLOCKS.TALL });
+    if (stage >= 3) {
+      out.push({ x: spire.x, y: spire.y + 2, z: spire.z, id: spire.glisten ? BLOCKS.GLISTEN : BLOCKS.BLOOM });
     }
-    return false;
+    return out;
   }
 
-  function stageFor(age) {
-    if (age >= GROWTH.bloom) return 3;
-    if (age >= GROWTH.tall) return 2;
-    if (age >= GROWTH.stem) return 1;
-    return 0;
+  /** Can the spire take its next stage? Solid blocks above it say no. */
+  canAdvance(spire, stage) {
+    for (const cell of this.shape(spire, stage).slice(1)) {
+      if (this.world.isSolid(cell.x, cell.y, cell.z)) return false;
+      if (!this.world.inBounds(cell.x, cell.y, cell.z)) return false;
+    }
+    return true;
   }
 
-  /** Age every spire and raise the blocks each stage unlocks. */
-  function update(dt) {
-    for (const spire of plants) {
-      if (spire.stage >= 3) continue;
+  advance(spire, stage) {
+    for (const cell of this.shape(spire, stage)) {
+      this.world.set(cell.x, cell.y, cell.z, cell.id);
+      this.cells.set(cellKey(cell.x, cell.y, cell.z), spire);
+    }
+    spire.stage = stage;
+    spire.ready = stage === 3;
+  }
+
+  /** Age every spire, growing the ones with room. Returns the spires that grew. */
+  update(dt) {
+    const grown = [];
+    for (const spire of this.list) {
       spire.age += dt;
-      const target = stageFor(spire.age);
+      let target = 0;
+      while (target < 3 && spire.age >= SEEDSPIRE.stageSeconds[target]) target += 1;
       while (spire.stage < target) {
-        const y = spire.y + spire.stage;
-        const cell = world.get(spire.x, y, spire.z);
-        const replaceable = spire.stage === 0 ? cell === SEED || cell === AIR : cell === AIR;
-        if (!replaceable) break;
-        const kind = spire.stage === 2 ? BLOOM : STEM;
-        world.set(spire.x, y, spire.z, kind);
-        spire.stage += 1;
-        hooks.blockChanged?.(spire.x, y, spire.z);
-        if (spire.stage === 3) hooks.bloomed?.(spire);
+        const next = spire.stage + 1;
+        if (!this.canAdvance(spire, next)) break;
+        this.advance(spire, next);
+        grown.push(spire);
       }
     }
+    return grown;
   }
 
-  function clear() {
-    plants.length = 0;
+  spireAt(x, y, z) {
+    return this.cells.get(cellKey(x, y, z)) || null;
   }
 
-  return { plant, forget, update, clear, count: () => plants.length };
+  /** Remove a spire's blocks and forget it. */
+  remove(spire) {
+    for (const cell of this.shape(spire, spire.stage)) {
+      if (this.world.get(cell.x, cell.y, cell.z) === cell.id) {
+        this.world.set(cell.x, cell.y, cell.z, BLOCKS.AIR);
+      }
+      this.cells.delete(cellKey(cell.x, cell.y, cell.z));
+    }
+    const at = this.list.indexOf(spire);
+    if (at >= 0) this.list.splice(at, 1);
+  }
+
+  /**
+   * A bloom was clicked. Harvest the whole spire: score and seeds by kind.
+   * Returns null when the cell is not a ripe bloom.
+   */
+  harvestAt(x, y, z) {
+    const spire = this.spireAt(x, y, z);
+    if (!spire || spire.stage !== 3) return null;
+    if (y !== spire.y + 2) return null;
+    const glisten = spire.glisten;
+    this.remove(spire);
+    return {
+      glisten,
+      score: glisten ? SEEDSPIRE.glistenScore : SEEDSPIRE.bloomScore,
+      seeds: glisten ? SEEDSPIRE.glistenSeeds : SEEDSPIRE.bloomSeeds,
+      x: spire.x,
+      y: spire.y,
+      z: spire.z,
+    };
+  }
+
+  /** A stem or seed was dug out: the spire is uprooted, with no reward. */
+  handleMined(x, y, z) {
+    const spire = this.spireAt(x, y, z);
+    if (!spire) return false;
+    this.remove(spire);
+    return true;
+  }
+
+  count() {
+    return this.list.length;
+  }
+
+  readyCount() {
+    let n = 0;
+    for (const spire of this.list) if (spire.stage === 3) n += 1;
+    return n;
+  }
 }

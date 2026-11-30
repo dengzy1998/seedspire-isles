@@ -1,6 +1,8 @@
-[
-  { "name": "1-start.jpg", "query": "?shot=start&seed=7" },
-  { "name": "2-island.jpg", "query": "?shot=play&seed=7" },
-  { "name": "3-build.jpg", "query": "?shot=build&seed=7" },
-  { "name": "4-dusk.jpg", "query": "?shot=end&seed=7" }
-]
+{
+  "shots": [
+    { "file": "screenshots/1-start.png", "scene": "start", "seed": 7, "note": "title screen over the dusk island" },
+    { "file": "screenshots/2-island.png", "scene": "play", "seed": 7, "note": "first-person garden of spires at every stage" },
+    { "file": "screenshots/3-build.png", "scene": "build", "seed": 7, "note": "a stone plaza and arch built on the island, blooms on top" },
+    { "file": "screenshots/4-dusk.png", "scene": "end", "seed": 7, "note": "dusk fell: the end screen over the darkened island edge" }
+  ]
+}

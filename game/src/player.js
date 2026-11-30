@@ -1,140 +1,207 @@
-// The player's body: a walking box that collides with blocks one axis at a time, can hop a single
-// block step, and falls with gravity. It knows nothing about score, seeds or the camera.
+// The first-person body: per-axis AABB collision against the voxel grid, a one-block step-up
+// so walking up a single block never stops you, gravity, and the view ray used to mine and plant.
+
 import { PLAYER } from './config.js';
 
-export function createPlayer(world) {
-  const body = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false };
-  const radius = PLAYER.radius;
-  const height = PLAYER.height;
+const EPS = 1e-4;
 
-  function teleport(x, y, z) {
-    body.x = x;
-    body.y = y;
-    body.z = z;
-    body.vx = 0;
-    body.vy = 0;
-    body.vz = 0;
-    body.onGround = false;
+export class Player {
+  constructor(world) {
+    this.world = world;
+    this.x = 0;
+    this.y = 0;
+    this.z = 0;
+    this.vx = 0;
+    this.vz = 0;
+    this.vy = 0;
+    this.yaw = 0;
+    this.pitch = 0;
+    this.onGround = false;
+    this.grounded = false;
+    this.stepped = false;
+    this.spawn = { x: 0, y: 0, z: 0 };
+    this.reset(world);
   }
 
-  /** Would a block at this cell intersect the body? Used to refuse placing one inside the player. */
-  function overlapsCell(x, y, z) {
-    return (
-      x + 1 > body.x - radius &&
-      x < body.x + radius &&
-      y + 1 > body.y + 0.001 &&
-      y < body.y + height - 0.001 &&
-      z + 1 > body.z - radius &&
-      z < body.z + radius
-    );
+  reset(world, yaw = Math.PI * 0.82) {
+    this.world = world;
+    const spawn = world.spawnPoint();
+    this.x = spawn.x;
+    this.y = spawn.y + 0.02;
+    this.z = spawn.z;
+    this.spawn = spawn;
+    this.vx = 0;
+    this.vz = 0;
+    this.vy = 0;
+    this.yaw = yaw;
+    this.pitch = -0.06;
+    this.onGround = false;
+    this.grounded = false;
   }
 
-  function collides() {
-    const minX = Math.floor(body.x - radius);
-    const maxX = Math.floor(body.x + radius);
-    const minY = Math.floor(body.y + 0.001);
-    const maxY = Math.floor(body.y + height - 0.001);
-    const minZ = Math.floor(body.z - radius);
-    const maxZ = Math.floor(body.z + radius);
-    for (let y = minY; y <= maxY; y += 1) {
-      for (let z = minZ; z <= maxZ; z += 1) {
-        for (let x = minX; x <= maxX; x += 1) {
-          if (world.solid(x, y, z)) return true;
+  get eye() {
+    return { x: this.x, y: this.y + PLAYER.eye, z: this.z };
+  }
+
+  /** True when the player's box overlaps any solid voxel at this position. */
+  collidesAt(x, y, z) {
+    const world = this.world;
+    const hw = PLAYER.width / 2;
+    const x0 = Math.floor(x - hw + EPS);
+    const x1 = Math.floor(x + hw - EPS);
+    const y0 = Math.floor(y + EPS);
+    const y1 = Math.floor(y + PLAYER.height - EPS);
+    const z0 = Math.floor(z - hw + EPS);
+    const z1 = Math.floor(z + hw - EPS);
+    for (let by = y0; by <= y1; by++) {
+      for (let bz = z0; bz <= z1; bz++) {
+        for (let bx = x0; bx <= x1; bx++) {
+          if (world.isSolid(bx, by, bz)) return true;
         }
       }
     }
     return false;
   }
 
-  /** Move along one axis, then push the body out of the first block it entered. */
-  function moveAxis(axis, amount) {
-    if (amount === 0) return false;
-    body[axis] += amount;
-    const minX = Math.floor(body.x - radius);
-    const maxX = Math.floor(body.x + radius);
-    const minY = Math.floor(body.y + 0.001);
-    const maxY = Math.floor(body.y + height - 0.001);
-    const minZ = Math.floor(body.z - radius);
-    const maxZ = Math.floor(body.z + radius);
+  /** Try to move one axis; if a single block blocks the way, step up onto it. */
+  moveAxis(axis, delta, grounded, world) {
+    if (delta === 0) return;
+    const nx = axis === 'x' ? this.x + delta : this.x;
+    const nz = axis === 'z' ? this.z + delta : this.z;
 
-    for (let y = minY; y <= maxY; y += 1) {
-      for (let z = minZ; z <= maxZ; z += 1) {
-        for (let x = minX; x <= maxX; x += 1) {
-          if (!world.solid(x, y, z)) continue;
-          if (axis === 'x') {
-            body.x = amount > 0 ? x - radius - 0.0001 : x + 1 + radius + 0.0001;
-            body.vx = 0;
-          } else if (axis === 'z') {
-            body.z = amount > 0 ? z - radius - 0.0001 : z + 1 + radius + 0.0001;
-            body.vz = 0;
-          } else if (amount > 0) {
-            body.y = y - height - 0.0001;
-            body.vy = 0;
-          } else {
-            body.y = y + 1 + 0.0001;
-            body.vy = 0;
-            body.onGround = true;
-          }
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /** Walk, hopping one block up when a low step blocks the way (only from solid ground). */
-  function walk(stepX, stepZ, grounded) {
-    const startX = body.x;
-    const startZ = body.z;
-    const blockedX = moveAxis('x', stepX);
-    const blockedZ = moveAxis('z', stepZ);
-    if (!(blockedX || blockedZ) || !grounded) return;
-
-    const restingX = body.x;
-    const restingZ = body.z;
-    body.y += 1.04;
-    if (collides()) {
-      body.y -= 1.04;
+    if (!this.collidesAt(nx, this.y, nz)) {
+      this.x = nx;
+      this.z = nz;
       return;
     }
-    body.x = startX;
-    body.z = startZ;
-    body.vx = 0;
-    body.vz = 0;
-    const stillX = moveAxis('x', stepX);
-    const stillZ = moveAxis('z', stepZ);
-    // If the step was taller than one block the retry is blocked again: put the body back down so it
-    // rests against the wall instead of hovering and bouncing.
-    if (stillX || stillZ || collides()) {
-      body.x = restingX;
-      body.z = restingZ;
-      body.y -= 1.04;
-    }
+    if (!grounded) return;
+
+    // Step-up: retry the blocked move a block higher. Only a one-block step clears this test;
+    // a taller wall still collides at the raised position, and so does a low ceiling.
+    const raised = this.y + PLAYER.stepHeight;
+    if (this.collidesAt(nx, raised, nz)) return;
+    if (!this.collidesAt(nx, this.y, nz)) return;
+
+    this.x = nx;
+    this.z = nz;
+    this.y = raised;
+    this.stepped = true;
+    this.onGround = false;
   }
 
-  function update(dt, wishX, wishZ, jump, sprint) {
-    const speed = sprint ? PLAYER.sprint : PLAYER.walk;
-    const length = Math.hypot(wishX, wishZ);
-    if (length > 1) {
-      wishX /= length;
-      wishZ /= length;
-    }
-    const blend = Math.min(1, dt * 16);
-    body.vx += (wishX * speed - body.vx) * blend;
-    body.vz += (wishZ * speed - body.vz) * blend;
+  update(dt, wish, world) {
+    this.world = world;
+    // Capture whether we were standing before this frame's gravity resets it. The step-up
+    // and the jump both depend on this earlier value, not on the reset one.
+    const grounded = this.onGround;
+    this.grounded = grounded;
+    this.onGround = false;
+    this.stepped = false;
 
-    if (jump && body.onGround) {
-      body.vy = PLAYER.jump;
-      body.onGround = false;
+    const speed = wish.sprint ? PLAYER.sprint : PLAYER.walk;
+    // Forward is the camera's -Z axis turned by yaw; strafe is its +X axis.
+    let wx = -wish.forward * Math.sin(this.yaw);
+    let wz = -wish.forward * Math.cos(this.yaw);
+    wx += wish.strafe * Math.cos(this.yaw);
+    wz -= wish.strafe * Math.sin(this.yaw);
+    const len = Math.hypot(wx, wz);
+    if (len > 1) {
+      wx /= len;
+      wz /= len;
     }
-    body.vy = Math.max(-PLAYER.terminal, body.vy - PLAYER.gravity * dt);
-    // Remember whether we were standing on something before clearing the flag: walk() needs it
-    // to decide whether a blocked step is a hoppable one.
-    const grounded = body.onGround;
-    body.onGround = false;
-    walk(body.vx * dt, body.vz * dt, grounded);
-    moveAxis('y', body.vy * dt);
+    const accel = grounded ? 15 : 5;
+    const blend = Math.min(1, dt * accel);
+    this.vx += (wx * speed - this.vx) * blend;
+    this.vz += (wz * speed - this.vz) * blend;
+
+    const dx = this.vx * dt;
+    const dz = this.vz * dt;
+    this.moveAxis('x', dx, grounded, world);
+    this.moveAxis('z', dz, grounded, world);
+
+    if (wish.jump && grounded) {
+      this.vy = PLAYER.jump;
+      this.onGround = false;
+    }
+
+    this.vy = Math.max(-PLAYER.maxFall, this.vy - PLAYER.gravity * dt);
+    const ny = this.y + this.vy * dt;
+    if (!this.collidesAt(this.x, ny, this.z)) {
+      this.y = ny;
+    } else if (this.vy <= 0) {
+      // Land on the top of whatever we fell into (the grid is whole blocks).
+      let land = Math.floor(ny) + 1;
+      let guard = 0;
+      while (this.collidesAt(this.x, land, this.z) && guard++ < 4) land += 1;
+      this.y = land;
+      this.vy = 0;
+      this.onGround = true;
+    } else {
+      // Head hit a ceiling: stand just under it.
+      this.y = Math.floor(ny + PLAYER.height) - PLAYER.height - 0.001;
+      this.vy = 0;
+    }
+
+    if (this.y < -60) this.y = -60;
   }
+}
 
-  return { body, update, teleport, overlapsCell };
+/**
+ * Walk the view ray through the voxel grid and return the first solid block it enters,
+ * with the face normal it entered through. Returns null if nothing is within reach.
+ */
+export function pickVoxel(world, origin, dir, maxDist = PLAYER.reach) {
+  let x = Math.floor(origin.x);
+  let y = Math.floor(origin.y);
+  let z = Math.floor(origin.z);
+  const stepX = dir.x > 0 ? 1 : -1;
+  const stepY = dir.y > 0 ? 1 : -1;
+  const stepZ = dir.z > 0 ? 1 : -1;
+  const dx = dir.x === 0 ? Infinity : Math.abs(1 / dir.x);
+  const dy = dir.y === 0 ? Infinity : Math.abs(1 / dir.y);
+  const dz = dir.z === 0 ? Infinity : Math.abs(1 / dir.z);
+  let tx = dir.x === 0 ? Infinity : (dir.x > 0 ? x + 1 - origin.x : origin.x - x) * dx;
+  let ty = dir.y === 0 ? Infinity : (dir.y > 0 ? y + 1 - origin.y : origin.y - y) * dy;
+  let tz = dir.z === 0 ? Infinity : (dir.z > 0 ? z + 1 - origin.z : origin.z - z) * dz;
+
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  let travelled = 0;
+
+  for (let i = 0; i < 64; i++) {
+    if (world.isSolid(x, y, z)) {
+      return { x, y, z, nx, ny, nz };
+    }
+    if (tx < ty && tx < tz) {
+      travelled = tx;
+      x += stepX;
+      tx += dx;
+      nx = -stepX;
+      ny = 0;
+      nz = 0;
+    } else if (ty < tz) {
+      travelled = ty;
+      y += stepY;
+      ty += dy;
+      nx = 0;
+      ny = -stepY;
+      nz = 0;
+    } else {
+      travelled = tz;
+      z += stepZ;
+      tz += dz;
+      nx = 0;
+      ny = 0;
+      nz = -stepZ;
+    }
+    if (travelled > maxDist) return null;
+  }
+  return null;
+}
+
+/** The unit direction the player is looking along. */
+export function viewDirection(yaw, pitch) {
+  const cos = Math.cos(pitch);
+  return { x: -Math.sin(yaw) * cos, y: Math.sin(pitch), z: -Math.cos(yaw) * cos };
 }

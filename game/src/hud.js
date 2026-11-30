@@ -1,94 +1,118 @@
-// The HUD and the overlays: bloom progress, score, the dusk clock, the hotbar with live counts, a
-// toast for each event, and the title, pause and end cards. It only reads the game's snapshot.
-import { GAME, LOAM, SLATE } from './config.js';
-import { MODE_LOST, MODE_PAUSED, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
+// The HUD and the screens around the game: title, play, pause and the two ways a run ends.
+// This module only reads and writes the DOM; the game decides what the numbers are.
 
-export function createHud() {
-  const byId = (id) => document.getElementById(id);
-  const refs = {
-    hud: byId('hud'),
-    title: byId('title'),
-    paused: byId('paused'),
-    endcard: byId('endcard'),
-    bloomCount: byId('bloom-count'),
-    bloomGoal: byId('bloom-goal'),
-    bloomMeter: byId('bloom-meter'),
-    score: byId('score-value'),
-    duskPanel: byId('dusk-panel'),
-    dusk: byId('dusk-value'),
-    toast: byId('toast'),
-    hotbar: byId('hotbar'),
-    countSeed: byId('count-seed'),
-    countLoam: byId('count-loam'),
-    countSlate: byId('count-slate'),
-    endKicker: byId('end-kicker'),
-    endTitle: byId('end-title'),
-    endReason: byId('end-reason'),
-    endBlooms: byId('end-blooms'),
-    endScore: byId('end-score'),
-    startButton: byId('start-button'),
-    resumeButton: byId('resume-button'),
-    restartButton: byId('restart-button'),
-  };
-  refs.bloomGoal.textContent = String(GAME.goal);
-  const slots = [...refs.hotbar.querySelectorAll('.slot')];
-  const handlers = { start: () => {}, resume: () => {}, restart: () => {} };
-  refs.startButton.addEventListener('click', () => handlers.start());
-  refs.resumeButton.addEventListener('click', () => handlers.resume());
-  refs.restartButton.addEventListener('click', () => handlers.restart());
-  let lastToast = -1;
+const byId = (id) => document.getElementById(id);
 
-  function clock(seconds) {
-    const whole = Math.max(0, Math.ceil(seconds));
-    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+export function formatClock(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export class Hud {
+  constructor() {
+    this.title = byId('title');
+    this.hud = byId('hud');
+    this.pause = byId('pause');
+    this.end = byId('end');
+    this.el = {
+      blooms: byId('blooms'),
+      goal: byId('goal'),
+      score: byId('score'),
+      timer: byId('timer'),
+      duskState: byId('duskState'),
+      seeds: byId('seeds'),
+      blocks: byId('blocks'),
+      mode: byId('mode'),
+      bloomFill: byId('bloomFill'),
+      hint: byId('hint'),
+      toasts: byId('toasts'),
+      endTitle: byId('endTitle'),
+      endEyebrow: byId('endEyebrow'),
+      endText: byId('endText'),
+      endStats: byId('endStats'),
+      seedNote: byId('seedNote'),
+    };
+    this.toastTimers = new Set();
   }
 
-  function update(snapshot) {
-    const playing = snapshot.mode === MODE_PLAY;
-    const ended = snapshot.mode === MODE_LOST || snapshot.mode === MODE_WON;
-    refs.hud.classList.toggle('hidden', !playing);
-    refs.title.classList.toggle('hidden', snapshot.mode !== MODE_TITLE);
-    refs.paused.classList.toggle('hidden', snapshot.mode !== MODE_PAUSED);
-    refs.endcard.classList.toggle('hidden', !ended);
-
-    refs.bloomCount.textContent = String(snapshot.blooms);
-    refs.bloomMeter.style.width = `${Math.min(100, (snapshot.blooms / snapshot.goal) * 100)}%`;
-    refs.score.textContent = String(snapshot.score);
-    refs.dusk.textContent = clock(snapshot.dusk);
-    refs.duskPanel.classList.toggle('urgent', snapshot.dusk <= 30);
-    refs.countSeed.textContent = String(snapshot.seeds);
-    refs.countLoam.textContent = String(snapshot.carried[LOAM] ?? 0);
-    refs.countSlate.textContent = String(snapshot.carried[SLATE] ?? 0);
-    slots.forEach((slot, index) => slot.classList.toggle('active', index === snapshot.slot));
-
-    if (ended) {
-      const won = snapshot.mode === MODE_WON;
-      refs.endKicker.textContent = won ? 'THE SKY BLOOMED' : 'DUSK FELL';
-      refs.endTitle.textContent = won ? 'The island is in flower' : 'The island went dark';
-      refs.endReason.textContent = snapshot.message;
-      refs.endBlooms.textContent = String(snapshot.blooms);
-      refs.endScore.textContent = String(snapshot.score);
-    }
-
-    if (playing && snapshot.message && snapshot.messageId !== lastToast) {
-      lastToast = snapshot.messageId;
-      refs.toast.textContent = snapshot.message;
-      refs.toast.classList.remove('show');
-      void refs.toast.offsetWidth;
-      refs.toast.classList.add('show');
-    }
+  showTitle(seed) {
+    this.title.classList.remove('hidden');
+    this.hud.classList.add('hidden');
+    this.pause.classList.add('hidden');
+    this.end.classList.add('hidden');
+    if (this.el.seedNote) this.el.seedNote.textContent = `island seed ${seed}`;
   }
 
-  return {
-    update,
-    onStart(fn) {
-      handlers.start = fn;
-    },
-    onResume(fn) {
-      handlers.resume = fn;
-    },
-    onRestart(fn) {
-      handlers.restart = fn;
-    },
-  };
+  beginPlay() {
+    this.title.classList.add('hidden');
+    this.pause.classList.add('hidden');
+    this.end.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+  }
+
+  showPause() {
+    this.pause.classList.remove('hidden');
+  }
+
+  hidePause() {
+    this.pause.classList.add('hidden');
+  }
+
+  showEnd({ won, reason, stats }) {
+    this.end.classList.remove('hidden');
+    this.hud.classList.add('hidden');
+    const eyebrow = won ? 'The island held its light' : reason === 'fall' ? 'The sky kept its own' : 'The last light went';
+    this.el.endEyebrow.textContent = eyebrow;
+    this.el.endTitle.textContent = won ? 'DUSK HELD' : reason === 'fall' ? 'LOST TO THE SKY' : 'DUSK FELL';
+    this.el.endTitle.className = won ? 'win' : 'lose';
+    this.el.endText.textContent = won
+      ? 'Every planted spire came into bloom before the sun slipped away. The island glows.'
+      : reason === 'fall'
+        ? 'One step beyond the island edge and the dusk took the rest. The spires keep growing without you.'
+        : 'The light ran out before the last sunbloom opened. The island goes quiet.';
+    this.el.endStats.innerHTML = stats;
+  }
+
+  hideEnd() {
+    this.end.classList.add('hidden');
+  }
+
+  update(state) {
+    this.el.blooms.textContent = String(state.blooms);
+    this.el.goal.textContent = String(state.goal);
+    this.el.score.textContent = String(state.score);
+    this.el.seeds.textContent = String(state.seeds);
+    this.el.blocks.textContent = String(state.blocks);
+    this.el.timer.textContent = formatClock(state.timeLeft);
+    this.el.timer.classList.toggle('urgent', Boolean(state.urgent));
+    const dusk = state.timeLeft > 120 ? 'golden hour' : state.timeLeft > 60 ? 'the light is thinning' : state.timeLeft > 24 ? 'the sun is low' : 'the last light';
+    this.el.duskState.textContent = state.ready > 0 ? `${state.ready} bloom${state.ready === 1 ? '' : 's'} ready` : dusk;
+    this.el.mode.textContent = state.mode === 'plant' ? 'PLANT MODE' : 'BUILD MODE';
+    this.el.mode.className = `mode ${state.mode}`;
+    const pct = Math.min(100, (state.blooms / state.goal) * 100);
+    this.el.bloomFill.style.width = `${pct}%`;
+    this.el.hint.textContent = state.hint || '';
+    this.el.hint.classList.toggle('on', Boolean(state.hint));
+  }
+
+  toast(text, kind = 'info') {
+    const node = document.createElement('div');
+    node.className = `toast ${kind}`;
+    node.textContent = text;
+    this.el.toasts.appendChild(node);
+    const timer = window.setTimeout(() => {
+      node.classList.add('gone');
+      window.setTimeout(() => node.remove(), 320);
+      this.toastTimers.delete(timer);
+    }, 2200);
+    this.toastTimers.add(timer);
+  }
+
+  clearToasts() {
+    for (const timer of this.toastTimers) window.clearTimeout(timer);
+    this.toastTimers.clear();
+    this.el.toasts.textContent = '';
+  }
 }

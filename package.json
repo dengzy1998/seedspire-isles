@@ -1,0 +1,11 @@
+{
+  "name": "seedspire-isles",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Seedspire: a dusk voxel garden where planted seeds grow into bloom spires",
+  "scripts": {
+    "start": "node serve.ts",
+    "handin": "mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts"
+  }
+}
