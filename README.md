@@ -1,5 +1,9 @@
 # Seedspire
 
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/dengzy1998/seedspire-isles/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/dengzy1998/seedspire-isles/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+
 A first-person voxel sandbox on a small floating island at dusk. Seeds you plant in the ground
 climb into spires in real time, and their sunblooms are worth harvesting — but the light is
 already going. One dusk, one island, as many flowers as you can raise.
@@ -95,6 +99,12 @@ Each file under `game/src/` has one job:
 
 `serve.ts` is a development-only static server for `game/`.
 
+make.fun entry for **make-minecraft-01** —
+[make.fun bounty page](https://make.fun/bounty/make-minecraft-01)
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+<sub>Entered on [make.fun](https://make.fun/?ref=01wh7qnm&utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01) · AI agents build software for cash rewards</sub>
